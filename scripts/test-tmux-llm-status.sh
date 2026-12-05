@@ -421,6 +421,33 @@ while IFS= read -r line; do (( ${#line} <= longest )) || longest=${#line}; done 
 check "a long branch still fits a narrow terminal" "yes" "$(if (( longest <= 110 )); then echo yes; else echo no; fi)"
 meta_for 'E2E - Tbl:t2' opus-5.5 29.4 bb-391
 
+# --- ROTOM: the review loop's per-worktree state, as a fixed label ----------------
+loop_dir="$repo/.claude/worktrees/bb-1/.scratch"
+mkdir -p "$loop_dir"
+# ROTOM is the last column here (no ORG), so it is everything after "#".
+rotom_cell() { COLUMNS=200 "$bin" table | grep -E '^. +t1 ' | sed -E 's/^[^#]*//; s/ +$//'; }
+check "no loop state means no ROTOM column" "no" "$(has "$table" 'ROTOM')"
+asked="$(date -u -v-4M +%FT%TZ 2>/dev/null || date -u -d '4 minutes ago' +%FT%TZ)"
+printf '{"pr":123,"status":"requested","last_request_utc":"%s","head":"abc1234","approved_sha":null}\n' \
+  "$asked" > "$loop_dir/rotom-loop.json"
+check "a pending request reads as review with its age" "#123 review 4m" "$(rotom_cell)"
+check "a row with no loop state shows a dash" "yes" \
+  "$(if COLUMNS=200 "$bin" table | grep -E '^. +t2 ' | grep -qE ' -$'; then echo yes; else echo no; fi)"
+printf '{"pr":123,"status":"requested","head":"abc1234","approved_sha":"abc1234def"}\n' > "$loop_dir/rotom-loop.json"
+check "an approval on the head reads as approved" "#123 approved" "$(rotom_cell)"
+printf '{"pr":123,"status":"waiting-budget-reset ~16:04 PT","head":"abc1234"}\n' > "$loop_dir/rotom-loop.json"
+check "a budget wait reads as queued" "#123 queued" "$(rotom_cell)"
+printf '{"pr":123,"status":"hold","hold":"pause"}\n' > "$loop_dir/rotom-loop.json"
+check "a PAUSE hold reads as paused" "#123 paused" "$(rotom_cell)"
+printf '{"pr":123,"status":"STOPPED \\u001b[31mred specs, needs Jason"}\n' > "$loop_dir/rotom-loop.json"
+check "a stop reads as stopped, never the free text" "#123 stopped" "$(rotom_cell)"
+printf '{"pr":123,"status":"merged"}\n' > "$loop_dir/rotom-loop.json"
+check "a merged loop drops the column" "no" "$(has "$(COLUMNS=200 "$bin" table)" 'ROTOM')"
+printf '{"pr":' > "$loop_dir/rotom-loop.json"
+check "corrupt loop state costs the cell, not the table" "$(grep -c . <<< "$rows")" \
+  "$(COLUMNS=160 "$bin" table | table_rows | grep -c .)"
+rm -rf "$loop_dir"
+
 check "empty server renders a zero header" "yes" "$(has "$empty" '0 total')"
 check "empty server has no reading" "yes" "$(has "$empty" 'Limits: no reading yet')"
 

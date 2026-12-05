@@ -77,6 +77,9 @@ require separate plugin setup.
   then arrival, keyed by the line's `pane=$TMUX_PANE`, else by the session's
   agent name). The place is the
   agreed order, not a reservation: first to claim still wins.
+  While a row's worktree has an open Rotom review loop
+  (`.scratch/rotom-loop.json`), ROTOM shows its PR and state: `review <age>`,
+  `approved`, `queued` (budget), `paused` or `stopped`. A merged loop shows nothing.
   `tmux-llm-status table` prints the same view once.
 - `Ctrl-a s` picks a session, `Ctrl-a S` creates one (prompts for a name, starts
   in the current pane's directory), `Ctrl-a $` renames the current one.
