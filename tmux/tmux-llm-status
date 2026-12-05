@@ -724,11 +724,45 @@ target_label() {  # name title; counts against render_table's names
 
 # The repo, not the worktree: a linked worktree's common dir is the main repo's .git,
 # and BRANCH already names the worktree.
+# TOPLEVEL is the worktree itself, from the same fork; empty off-repo, where read hits EOF.
 project_of() {
-  local common
-  common="$(git -C "$1" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)"
+  local common='' top=''
+  { read -r common; read -r top; } < <(git -C "$1" rev-parse --path-format=absolute \
+    --git-common-dir --show-toplevel 2>/dev/null || true) || true
+  TOPLEVEL="$top"
   if [[ "$common" == */.git ]]; then PROJECT="${common%/.git}"; else PROJECT="$1"; fi
   PROJECT="${PROJECT##*/}"
+}
+
+# The rotom-review-loop skill keeps its state per worktree; ROTOM is a fixed label, never the
+# free-text status. "review" means a request with no approval on the current head yet.
+rotom_of() {  # worktree toplevel
+  local file="$1/.scratch/rotom-loop.json" pr='' status='' approved='' head='' asked='' hold=''
+  ROTOM=''
+  [[ -n "$1" && -f "$file" ]] && command -v jq >/dev/null 2>&1 || return 0
+  # \x1f, not tab: tab is IFS whitespace, so an empty field would shift the rest.
+  IFS=$'\x1f' read -r pr status approved head asked hold < <(jq -r '[(.pr // "" | tostring),
+      ((.status // "") | tostring | split(" ")[0]), (.approved_sha // "" | tostring),
+      (.head // "" | tostring), ((.last_request_utc // "") | try fromdateiso8601 catch "" | tostring),
+      (.hold // "" | tostring)] | join("\u001f")' "$file" 2>/dev/null) || true
+  [[ "$pr" =~ ^[0-9]{1,7}$ ]] || return 0
+  case "$status" in
+    merged | closed) return 0 ;;
+    STOPPED* | stopped*) ROTOM="#$pr stopped" ;;
+    hold) if [[ "$hold" == pause ]]; then ROTOM="#$pr paused"; else ROTOM="#$pr queued"; fi ;;
+    waiting-budget*) ROTOM="#$pr queued" ;;
+    *)
+      # Loop state mixes short and full SHAs, so match on the shorter one.
+      if [[ -n "$approved" && -n "$head" && ( "$approved" == "$head"* || "$head" == "$approved"* ) ]]; then
+        ROTOM="#$pr approved"
+      elif [[ "$status" == requested && "$asked" =~ ^[0-9]+$ ]]; then
+        ROTOM="#$pr review $(format_span $(( NOW > asked ? NOW - asked : 0 )))"
+      else
+        status="${status//[^A-Za-z0-9_-]/}"
+        ROTOM="#$pr ${status:0:10}"
+      fi
+      ;;
+  esac
 }
 
 # tmux's global PATH omits ~/.local/bin, where org-lock installs, so the popup fell back to "free".
@@ -911,7 +945,8 @@ term_cols() {
 render_table() {  # [tree]
   ack_viewed
   local mode="${1:-}" last_session=''
-  local -a rows=() names=() targets=() projects=()
+  local -a rows=() names=() targets=() projects=() rotoms=()
+  local rotom_w=0
   local row rank age pane_id name state agents pane_pid path session tree title i=0 key label ctx
   local need=0 work=0 subs=0 newest=0 l5='' l5at='' l7='' l7at='' limits target_w=6 project_w=7 branch_w=6
   local locks org_w=0 lock_w=0 branch_pad=0 row_panes=' ' held p a l hp why locks_note='' all_panes waits
@@ -944,6 +979,9 @@ render_table() {  # [tree]
     project_of "$path"
     projects+=("$PROJECT")
     (( ${#PROJECT} <= project_w )) || project_w=${#PROJECT}
+    rotom_of "$TOPLEVEL"
+    rotoms+=("$ROTOM")
+    (( ${#ROTOM} <= rotom_w )) || rotom_w=${#ROTOM}
     read_meta "$pane_id"
     (( ${#META_BRANCH} <= branch_w )) || branch_w=${#META_BRANCH}
   done
@@ -984,6 +1022,11 @@ render_table() {  # [tree]
   # 39 = KEY, STATE, AGE, AG, CTX, MODEL and the gaps between all nine columns.
   local fixed=$(( 39 + project_w + branch_w )) give
   (( org_w == 0 )) || fixed=$(( fixed + 2 + org_w + lock_w ))
+  # ROTOM exists only while some row's worktree has a live review loop.
+  if (( rotom_w > 0 )); then
+    (( rotom_w >= 5 )) || rotom_w=5
+    branch_pad=1 fixed=$(( fixed + 1 + rotom_w ))
+  fi
   # A long BRANCH gives width back, down to 16, before TARGET drops below 24.
   if (( cols - fixed < 24 && branch_w > 16 )); then
     give=$(( 24 - (cols - fixed) ))
@@ -1015,6 +1058,8 @@ render_table() {  # [tree]
   [[ -z "$locks_note" ]] || printf 'Locks: %s\n' "$locks_note"
   printf '%-3s %-*s %-8s %4s %3s %4s %-9s %-*s %-*s' KEY "$target_w" TARGET STATE AGE AG CTX MODEL \
     "$project_w" PROJECT "$branch_pad" BRANCH
+  # ROTOM is padded only when ORG and LOCK follow it.
+  if (( rotom_w > 0 )); then printf ' %-*s' "$(( org_w > 0 ? rotom_w : 0 ))" ROTOM; fi
   (( org_w == 0 )) || printf ' %-*s LOCK' "$org_w" ORG
   printf '\n'
 
@@ -1037,6 +1082,9 @@ render_table() {  # [tree]
     printf '%-3s %s %-8s %4s %3s %4s %-9.9s %s %-*.*s' \
       "${key:--}" "$TARGET" "$label" "$(format_span "$age")" "$agents" "$ctx" \
       "${META_MODEL:--}" "$PROJECT" "$branch_pad" "$branch_w" "${META_BRANCH:--}"
+    if (( rotom_w > 0 )); then
+      printf ' %-*s' "$(( org_w > 0 ? rotom_w : 0 ))" "${rotoms[i]:--}"
+    fi
     if (( org_w > 0 )); then
       org_of "$pane_id"
       # Cut from the middle: sibling aliases differ at both ends (qa.pack vs qa.dev, .n vs .n-1).
