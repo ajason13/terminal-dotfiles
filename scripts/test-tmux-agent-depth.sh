@@ -278,6 +278,32 @@ fire_notification permission_prompt
 fire_with_source SessionStart resume
 check "resume clears a stale prompt" "clear" "$(needs_state)"
 
+# --- handback: a turn that ends on a question is parked on you -----------------
+fire_stop_msg() {  # message [agent_id]
+  jq -nc --arg m "$1" --arg a "${2:-}" \
+    '{hook_event_name:"Stop",last_assistant_message:$m} + (if $a == "" then {} else {agent_id:$a} end)' \
+    | TMUX_PANE=%9 "$hook"
+}
+: > "$NOTIFY_LOG"
+fire_stop_msg $'Pushed the branch.\n\nWant me to open the PR against main?'
+check "a closing question marks blocked" "blocked" "$(needs_state)"
+check "a handback notifies once" "1" "$(notified 1)"
+check "the handback body is the question" "Want me to open the PR against main?" \
+  "$(cut -d$'\x1f' -f2 "$NOTIFY_LOG")"
+fire_lead UserPromptSubmit
+check "replying clears a handback" "clear" "$(needs_state)"
+fire_stop_msg $'Should I check X?\n\nDone. Next step: run the suite.'
+check "a question before the last paragraph is not a handback" "clear" "$(needs_state)"
+fire_stop_msg $'Tests pass.\n\n**Merge it?**\n'
+check "markdown and trailing whitespace around the question still count" "blocked" "$(needs_state)"
+fire_lead UserPromptSubmit
+fire_stop_msg 'Any objections?' sub1
+check "a subagent's closing question is not the lead's handback" "clear" "$(needs_state)"
+fire_lead Stop
+check "a stop with no message is not a handback" "clear" "$(needs_state)"
+TMUX_LLM_HANDBACK=0 fire_stop_msg 'Ship it?'
+check "TMUX_LLM_HANDBACK=0 disables it" "clear" "$(needs_state)"
+
 if (( failures > 0 )); then
   printf 'test-tmux-agent-depth: %d failure(s)\n' "$failures" >&2
   exit 1
