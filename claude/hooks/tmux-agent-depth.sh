@@ -51,6 +51,24 @@ notify() {  # title body
   fi
 }
 
+# A lead turn that ends on a question is parked on you as surely as a prompt is,
+# but it ends as a plain Stop. Only the last paragraph counts: replies end with a next step.
+mark_handback() {
+  local question
+  [[ "${TMUX_LLM_HANDBACK:-1}" != 0 ]] || return 0
+  question="$(printf '%s' "$payload" | jq -r '
+    (.last_assistant_message // "") | if type == "string" then . else "" end
+    | [splits("\n\\s*\n")] | map(select(test("\\S"))) | (last // "")
+    | gsub("\\s+"; " ") | sub("^[\\s*_`>]+"; "") | sub("[\\s*_`)]+$"; "")
+    | if test("\\?$") then .[0:200] else "" end' 2>/dev/null || true)"
+  [[ -n "$question" ]] || return 0
+  mkdir -p "${NEEDS_FILE%/*}" 2>/dev/null || return 0
+  # Empty owner line marks it as the lead's, so the lead's next tool batch clears it.
+  printf '\n%s\n' "$question" > "$NEEDS_FILE" 2>/dev/null || true
+  where="$(tmux display-message -p -t "$TMUX_PANE" '#{session_name} › #{window_name}' 2>/dev/null || true)"
+  notify "Your turn · ${where:-pane $TMUX_PANE}" "$question"
+}
+
 payload="$(cat 2>/dev/null || true)"
 # One jq call for all seven fields, joined on 0x1F not tab: `read` treats tab as
 # IFS whitespace and collapses empty fields regardless of how IFS is set, which
@@ -126,6 +144,7 @@ case "$event" in
     # else's turn ended, not this pane's.
     [[ -n "$subagent" ]] || rm -f "$BUSY_FILE" 2>/dev/null || true
     clear_needs_if_mine
+    [[ "$event" == Stop && -z "$subagent" ]] && mark_handback
     ;;
   SessionStart)
     # compact/resume fire mid-turn with agents still in flight; wiping here
