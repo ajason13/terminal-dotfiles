@@ -14,6 +14,7 @@ repository root unless a block names another location.
 │   ├── sf-lease
 │   ├── sf-org-resolve
 │   ├── tmux-agent-resume
+│   ├── tmux-agent-wake
 │   └── tmux-session-to-end
 ├── claude
 │   ├── hooks

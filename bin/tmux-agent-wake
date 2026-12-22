@@ -1,0 +1,138 @@
+#!/usr/bin/env bash
+# Resume Claude Code turns that macOS sleep cut off: type "continue" into each idle pane whose
+# last message is the sleep error. Claude Code has no wake hook, so launchd runs this on a timer.
+set -uo pipefail
+# launchd has no locale, and the C locale breaks both tmux output and the input-box match below.
+export LC_ALL="${LC_ALL:-en_US.UTF-8}"
+
+CLAUDE_HOME="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
+STATE_HOME="${TMUX_LLM_STATE_HOME:-$HOME/.local/state/tmux-llm}"
+MIN_AGE="${TMUX_AGENT_WAKE_MIN_AGE:-60}"       # most cut-off turns resume by themselves within seconds
+MAX_AGE="${TMUX_AGENT_WAKE_MAX_AGE:-86400}"    # an older stall was probably left on purpose
+LABEL=com.terminal-dotfiles.agent-wake
+PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
+dry_run=false
+
+usage() {
+  cat <<'USAGE'
+Usage: tmux-agent-wake [--dry-run | --install | --uninstall]
+
+  (no option)  Type "continue" into each pane whose turn was cut off by sleep.
+  --dry-run    Print what would be sent, and send nothing.
+  --install    Run it every 2 minutes with launchd.
+  --uninstall  Remove the launchd job.
+USAGE
+}
+
+log() { printf '%s %s\n' "$(date '+%FT%T')" "$*"; }
+
+install_job() {
+  local self
+  self="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
+  mkdir -p "${PLIST%/*}" "$HOME/Library/Logs"
+  cat >"$PLIST" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>$LABEL</string>
+  <key>ProgramArguments</key><array><string>$self</string></array>
+  <key>EnvironmentVariables</key>
+  <dict><key>PATH</key><string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string></dict>
+  <key>StartInterval</key><integer>120</integer>
+  <key>StandardOutPath</key><string>$HOME/Library/Logs/tmux-agent-wake.log</string>
+  <key>StandardErrorPath</key><string>$HOME/Library/Logs/tmux-agent-wake.log</string>
+</dict>
+</plist>
+PLIST
+  launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null
+  launchctl bootstrap "gui/$(id -u)" "$PLIST" && echo "Installed $LABEL"
+}
+
+uninstall_job() {
+  launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null
+  rm -f "$PLIST"
+  echo "Removed $LABEL"
+}
+
+# A closed laptop on battery wakes for seconds at a time; a turn resumed then is cut off again.
+in_a_bag() {
+  ioreg -r -k AppleClamshellState -d 4 2>/dev/null | grep -q '"AppleClamshellState" = Yes' &&
+    pmset -g batt 2>/dev/null | grep -q "'Battery Power'"
+}
+
+# Any HTTP answer will do: the wifi can be up while a captive portal or VPN still blocks the API.
+online() { curl -s -o /dev/null --max-time 5 "${ANTHROPIC_BASE_URL:-https://api.anthropic.com}"; }
+
+# Epoch seconds of the sleep error, if it is still the last thing said in the main thread.
+sleep_error_at() { # transcript
+  tail -n 200 "$1" 2>/dev/null | grep -E '"type":"(user|assistant)"' | jq -rs '
+    map(select((.type == "user" or .type == "assistant") and (.isSidechain | not))) | last
+    | select(.isApiErrorMessage == true)
+    | select([.message.content[]?.text // empty] | join(" ") | test("computer went to sleep"))
+    | .timestamp | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601' 2>/dev/null
+}
+
+# Text between the last two rules is the input box. Dim text is a suggestion that typing replaces.
+has_draft() { # pane
+  tmux capture-pane -e -p -t "$1" 2>/dev/null |
+    perl -pe 's/\e\[2m.*?(\e\[(0|22)?m|$)//g; s/\e\[[0-9;]*m//g; s/\xc2\xa0/ /g' |
+    awk '/^─/ { a = b; b = NR } { l[NR] = $0 }
+      END { if (!a) exit 0; for (i = a + 1; i < b; i++) { sub(/^❯/, "", l[i]); if (l[i] ~ /[^ \t]/) exit 0 } exit 1 }'
+}
+
+nudge() { # pane session-id error-epoch
+  local pane="$1" sid="$2" at="$3" seen="$STATE_HOME/wake/$2"
+  [[ "$(cat "$seen" 2>/dev/null)" != "$at" ]] || return 0
+  [[ ! -f "$STATE_HOME/panes/${pane#%}.needs" ]] || return 0
+  # Keys sent in copy mode drive the scrollback, and a draft would be submitted along with ours.
+  [[ "$(tmux display-message -p -t "$pane" '#{pane_in_mode}' 2>/dev/null)" == 0 ]] || return 0
+  if has_draft "$pane"; then
+    log "$pane skipped: unsent text, or no input box on screen"
+    return 0
+  fi
+  if [[ "$dry_run" == true ]]; then log "$pane would continue $sid"; return 0; fi
+  # Recorded first, so a pane that ignores the keys is typed into once, not every two minutes.
+  mkdir -p "${seen%/*}" && printf '%s\n' "$at" >"$seen" || return 0
+  tmux send-keys -t "$pane" -l continue && sleep 1 && tmux send-keys -t "$pane" Enter &&
+    log "$pane continued $sid"
+}
+
+main() {
+  local f pid pane sid transcript at now
+  if ! command -v jq >/dev/null || ! command -v tmux >/dev/null; then log 'needs jq and tmux'; return 1; fi
+  in_a_bag && return 0
+  now="$(date +%s)"
+  local stalled=()
+  for f in "$CLAUDE_HOME"/sessions/*.json; do
+    [[ -f "$f" ]] || continue
+    IFS=' ' read -r pid pane sid < <(jq -r '
+      select(.kind == "interactive" and (.status == "idle" or .status == "shell"))
+      | select((.tmux // "") | test("\\.%[0-9]+$"))
+      | "\(.pid) \(.tmux | sub(".*\\."; "")) \(.sessionId)"' "$f" 2>/dev/null) || continue
+    [[ "$sid" =~ ^[0-9a-fA-F-]{36}$ ]] || continue
+    kill -0 "$pid" 2>/dev/null || continue
+    for transcript in "$CLAUDE_HOME"/projects/*/"$sid.jsonl"; do
+      at="$(sleep_error_at "$transcript")"
+      [[ "$at" =~ ^[0-9]+$ ]] || continue
+      (( now - at >= MIN_AGE && now - at <= MAX_AGE )) || continue
+      stalled+=("$pane $sid $at")
+      break
+    done
+  done
+  (( ${#stalled[@]} )) || return 0
+  online || { log "offline, ${#stalled[@]} stalled"; return 0; }
+  for f in "${stalled[@]}"; do
+    IFS=' ' read -r pane sid at <<<"$f"
+    nudge "$pane" "$sid" "$at"
+  done
+}
+
+case "${1:-}" in
+  '') main ;;
+  --dry-run) dry_run=true; main ;;
+  --install) install_job ;;
+  --uninstall) uninstall_job ;;
+  -h | --help) usage ;;
+  *) usage >&2; exit 2 ;;
+esac
