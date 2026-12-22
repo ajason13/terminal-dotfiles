@@ -159,6 +159,13 @@ if [[ -d "${SF_LEASE_HOME:-$install_home/.local/state/sf-leases}" ]]; then
     "${SF_LEASE_HOME:-$install_home/.local/state/sf-leases}"
 fi
 
+# The launchd job is opt-in, so this script does not own it, but its command is now gone.
+if [[ -f "$install_home/Library/LaunchAgents/com.terminal-dotfiles.agent-wake.plist" ]]; then
+  printf '\nThe tmux-agent-wake launchd job is still loaded. To remove it:\n'
+  printf '  launchctl bootout gui/%s/com.terminal-dotfiles.agent-wake\n' "$(id -u)"
+  printf '  rm %s\n' "$install_home/Library/LaunchAgents/com.terminal-dotfiles.agent-wake.plist"
+fi
+
 # Left in place on purpose: it may hold live subagent-depth counts for a running
 # pane, and this script only removes what it installed.
 if [[ -d "${TMUX_LLM_STATE_HOME:-$install_home/.local/state/tmux-llm}" ]]; then
