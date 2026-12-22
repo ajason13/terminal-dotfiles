@@ -182,6 +182,23 @@ to `claude --resume <session-id>`. The launch command alone goes stale after
 a directory. A Claude pane with no live session record is saved as a plain shell
 instead.
 
+**Resume turns that sleep cut off (macOS, opt-in).** When the laptop sleeps
+mid-response, Claude Code ends the turn with "Your computer went to sleep". Many
+turns recover by themselves; the rest wait for you to type `continue`.
+[`tmux-agent-wake`](../bin/tmux-agent-wake) types it for you:
+
+```sh
+tmux-agent-wake --dry-run     # show which panes it would continue
+tmux-agent-wake --install     # check every 2 minutes with launchd
+tmux-agent-wake --uninstall   # run this before uninstall-macos.sh
+```
+
+It acts only when that error is the last message in an idle pane, between one
+minute and one day old, and only once per error. It skips a pane that holds
+unsent text, waits on a prompt, or is in copy mode. It does nothing while the API
+is unreachable, or while the lid is closed on battery. The log is
+`~/Library/Logs/tmux-agent-wake.log`.
+
 For opt-in recovery of multiple Codex panes, use
 [`codex-restore`](codex-restore.md): start a managed pane with
 `codex-restore start`, then after tmux restores run `codex-restore restore` and
