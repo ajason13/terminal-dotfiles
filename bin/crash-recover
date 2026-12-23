@@ -1,0 +1,240 @@
+#!/usr/bin/env python3
+"""After a crash: show which Claude conversations did not come back, and what was cut off.
+
+Read-only. It prints the commands to run and never starts, prompts or stops a session.
+"""
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+from datetime import datetime
+from pathlib import Path
+
+HOME = Path.home()
+SESSIONS = Path(os.environ.get("CLAUDE_SESSIONS_DIR", HOME / ".claude/sessions"))
+PROJECTS = Path(os.environ.get("CLAUDE_PROJECTS_DIR", HOME / ".claude/projects"))
+SAVES = Path(os.environ.get("RESURRECT_DIR", HOME / ".local/share/tmux/resurrect"))
+ANNOUNCE = Path(os.environ.get("ORG_LOCK_STATE_DIR", HOME / ".local/state/org-lock")) / "announce.log"
+
+UUID = r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
+STARTED = re.compile(r"running in background with ID: (\w+)|Monitor started \(task (\w+)|agentId: (\w+)")
+ENDED = re.compile(r"<task-id>(\w+)</task-id>")
+
+
+def boot_time():
+    if sys.platform == "darwin":
+        out = subprocess.run(["sysctl", "-n", "kern.boottime"], capture_output=True, text=True).stdout
+        return float(re.search(r"sec = (\d+)", out).group(1))
+    return float(re.search(r"^btime (\d+)", Path("/proc/stat").read_text(), re.M).group(1))
+
+
+def epoch(stamp):
+    return datetime.fromisoformat(stamp.replace("Z", "+00:00")).timestamp()
+
+
+def alive(pid):
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+
+
+def live_sessions():
+    """session id -> tmux location, for every running interactive Claude."""
+    found = {}
+    for file in SESSIONS.glob("*.json"):
+        try:
+            record = json.loads(file.read_text())
+        except (OSError, ValueError):
+            continue
+        if record.get("kind") == "interactive" and alive(record["pid"]):
+            pane = re.search(r"%\d+$", record.get("tmux") or "")
+            found[record["sessionId"]] = pane.group(0) if pane else "no tmux pane"
+    return found
+
+
+def last_save(crash):
+    """The newest layout saved before the crash: (time, {session id: pane}, [(pane, folder)] without Claude)."""
+    saves = [f for f in SAVES.glob("tmux_resurrect_*.txt") if f.stat().st_mtime < crash]
+    if not saves:
+        return None, {}, []
+    newest = max(saves, key=lambda f: f.stat().st_mtime)
+    claude, shells = {}, []
+    for line in newest.read_text(errors="replace").splitlines():
+        field = line.split("\t")
+        if field[0] != "pane":
+            continue
+        pane = f"{field[1]}:{field[2]}.{field[5]}"
+        resumed = re.search(rf"claude --resume ({UUID})", field[-1])
+        if resumed:
+            claude[resumed.group(1)] = pane
+            continue
+        # An untitled pane saved without the tmux-agent-resume repair has its folder one field early.
+        folder = next((f[1:] for f in field[6:8] if f.startswith(":/")), "")
+        shells.append((pane, folder.replace("\\ ", " ")))
+    return newest.stat().st_mtime, claude, shells
+
+
+def blocks(entry):
+    content = (entry.get("message") or {}).get("content") or []
+    return [{"type": "text", "text": content}] if isinstance(content, str) else content
+
+
+class Conversation:
+    def __init__(self, file, crash):
+        self.sid, self.file = file.stem, file
+        self.title = self.cwd = self.entrypoint = ""
+        self.first = self.last = None
+        self.touched_since = file.stat().st_mtime >= crash
+        self.opening = ""
+        calls, tasks, turn_open = {}, {}, False
+        ai_title = custom_title = ""
+        for line in file.open(errors="replace"):
+            try:
+                entry = json.loads(line)
+            except ValueError:
+                continue  # the crash can cut the last line
+            custom_title = entry.get("customTitle") or custom_title
+            ai_title = entry.get("aiTitle") or ai_title
+            if "timestamp" not in entry or epoch(entry["timestamp"]) >= crash:
+                continue
+            at = epoch(entry["timestamp"])
+            self.first, self.last = self.first or at, max(self.last or at, at)
+            self.cwd = self.cwd or entry.get("cwd") or ""
+            self.entrypoint = self.entrypoint or entry.get("entrypoint") or ""
+            for task in ENDED.findall(line):
+                tasks.pop(task, None)
+            if entry.get("type") not in ("user", "assistant") or entry.get("isSidechain"):
+                continue
+            for block in blocks(entry):
+                kind = block.get("type")
+                if kind == "tool_use":
+                    turn_open = True
+                    calls[block["id"]] = block
+                    if block["name"] == "TaskStop":
+                        tasks.pop((block.get("input") or {}).get("task_id"), None)
+                elif kind == "tool_result":
+                    call = calls.pop(block.get("tool_use_id"), None)
+                    for match in STARTED.finditer(json.dumps(block.get("content"))) if call else ():
+                        tasks[next(filter(None, match.groups()))] = describe(call)
+                elif kind == "text" and entry["type"] == "assistant":
+                    turn_open = False
+                elif kind == "text":
+                    turn_open = turn_open or not entry.get("isMeta")
+                    if len(self.opening) < 4000:
+                        self.opening += block["text"]
+        self.title = custom_title or ai_title or "(untitled)"
+        self.renamed = custom_title
+        self.cut_calls = [describe(c) for c in calls.values()]
+        self.tasks = list(tasks.values())
+        self.mid_turn = turn_open or bool(calls)
+
+    def continues(self, other):
+        """True when this conversation took over from `other` (a handoff or a rotation)."""
+        if self.sid == other.sid or not (self.first and other.first) or self.first <= other.first:
+            return False
+        return other.sid in self.opening or (
+            bool(self.renamed) and self.renamed == other.renamed and self.cwd == other.cwd
+        )
+
+
+def describe(call):
+    detail = call.get("input") or {}
+    text = detail.get("description") or detail.get("command") or detail.get("file_path") or ""
+    return f"{call['name']}: {' '.join(str(text).split())[:90]}".rstrip(": ")
+
+
+def open_org_lines(crash):
+    """CLAIM and WAIT lines from before the crash that no later line for the same org and session closed."""
+    if not ANNOUNCE.exists():
+        return None
+    waiting = {}
+    for line in ANNOUNCE.read_text(errors="replace").splitlines():
+        field = line.split()
+        if len(field) < 4 or field[2] == "-" or field[3] in ("daily-mirror", "pool-init"):
+            continue
+        try:
+            at = datetime.fromisoformat(field[0]).timestamp()
+        except ValueError:
+            continue
+        who = re.search(r"pane=(\S+)", line)
+        key = (field[2], who.group(1) if who else field[3])
+        if at >= crash:
+            continue
+        if field[1] in ("CLAIM", "WAIT"):
+            waiting[key] = line
+        elif field[1] == "RELEASE":
+            waiting.pop(key, None)
+    return list(waiting.values())
+
+
+def clock(at):
+    return time.strftime("%m-%d %H:%M", time.localtime(at)) if at else "?"
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--since", metavar="YYYY-MM-DDTHH:MM", help="crash time, when only tmux died (default: last boot)")
+    args = parser.parse_args()
+    crash = datetime.fromisoformat(args.since).timestamp() if args.since else boot_time()
+
+    live = live_sessions()
+    saved_at, saved, shells = last_save(crash)
+    # Without a save, look back one hour, which is longer than any save interval in use.
+    window = saved_at if saved_at else crash - 3600
+
+    files = {f.stem: f for f in PROJECTS.glob("*/*.jsonl")}
+    wanted = {sid for sid, f in files.items() if f.stat().st_mtime >= window} | set(saved) | set(live)
+    talks = [Conversation(files[s], crash) for s in wanted if s in files]
+    talks = [t for t in talks if t.last and t.entrypoint in ("cli", "")]
+
+    def successors(talk):
+        return [t for t in talks if t.continues(talk)]
+
+    lost = [t for t in talks if t.sid not in live and not t.touched_since and not successors(t)
+            and (t.sid in saved or t.last >= window)]
+    stale = [(old, new) for new in lost for old in talks if old.sid in live and new.continues(old)]
+    replaced = {new.sid for _, new in stale}
+    missing = sorted((t for t in lost if t.sid not in replaced), key=lambda t: -t.last)
+    cut = sorted((t for t in talks if (t.sid in live or t in lost) and (t.mid_turn or t.tasks)), key=lambda t: -t.last)
+
+    print(f"Crash before {clock(crash)}. Last tmux save: {clock(saved_at) if saved_at else 'none found'}. "
+          f"{len(live)} Claude sessions running.")
+
+    print(f"\n## Not running ({len(missing)})")
+    for talk in missing:
+        pane = saved.get(talk.sid) or next((p for p, folder in shells if folder == talk.cwd), None)
+        print(f"- {talk.title} - last active {clock(talk.last)}" + (f" - pane {pane}" if pane else ""))
+        print(f"    cd '{talk.cwd}' && claude --resume {talk.sid}")
+
+    print(f"\n## On an outdated conversation ({len(stale)})")
+    for old, new in stale:
+        print(f"- {old.title} - pane {live[old.sid]} - replaced {clock(new.first)}")
+        print(f"    in that pane: /resume {new.sid}")
+
+    print(f"\n## Cut off mid-work ({len(cut)})")
+    for talk in cut:
+        print(f"- {talk.title} - {live.get(talk.sid, 'not running')} - {Path(talk.cwd).name} - {clock(talk.last)}")
+        for call in talk.cut_calls:
+            print(f"    no result: {call}")
+        for task in talk.tasks:
+            print(f"    background, may have died: {task}")
+        if talk.mid_turn and not talk.cut_calls:
+            print("    turn had not finished")
+
+    lines = open_org_lines(crash)
+    print(f"\n## Org claims and waits open at the crash ({'log missing' if lines is None else len(lines)})")
+    for line in lines or []:
+        print(f"- {line}")
+    if cut:
+        print("\nPrompt one or two sessions at a time: starting them all together can exhaust memory again.")
+
+
+if __name__ == "__main__":
+    main()

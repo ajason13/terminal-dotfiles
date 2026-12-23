@@ -11,6 +11,7 @@ repository root unless a block names another location.
 ├── README.md
 ├── bin
 │   ├── codex-restore
+│   ├── crash-recover
 │   ├── sf-lease
 │   ├── sf-org-resolve
 │   ├── tmux-agent-resume
