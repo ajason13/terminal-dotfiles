@@ -16,6 +16,7 @@ file|codex/bin/codex-role|.local/bin/codex-role|0755
 file|codex/bin/codex-budget.mjs|.local/bin/codex-budget|0755
 file|bin/tmux-agent-observation|.local/bin/tmux-agent-observation|0755
 file|bin/dotfiles-doctor|.local/bin/dotfiles-doctor|0755
+file|bin/crash-recover|.local/bin/crash-recover|0755
 file|bin/codex-restore|.local/bin/codex-restore|0755
 file|bin/sf-org-resolve|.local/bin/sf-org-resolve|0755
 file|bin/sf-lease|.local/bin/sf-lease|0755

@@ -180,7 +180,20 @@ On every save, the hook reads Claude's live session registry
 to `claude --resume <session-id>`. The launch command alone goes stale after
 `/clear` or `/resume`, and `claude --continue` is ambiguous when two panes share
 a directory. A Claude pane with no live session record is saved as a plain shell
-instead.
+instead. The hook also repairs the row of an untitled pane, which resurrect would
+otherwise reopen in the wrong folder.
+
+**After a crash, run `crash-recover`.** The restore only knows what the last save
+knew. [`crash-recover`](../bin/crash-recover) compares that save, the running
+sessions and Claude's transcripts, then lists:
+
+- conversations that did not come back, with the command to resume each one
+- panes on an outdated conversation, with the `/resume` to type
+- tool calls and background jobs that were cut off
+- org claims and waits that were open, when `org-lock` keeps its log
+
+It is read-only and never prompts a session. If only tmux died and the machine
+did not reboot, pass the time: `crash-recover --since 2026-12-22T17:24`.
 
 **Resume turns that sleep cut off (macOS, opt-in).** When the laptop sleeps
 mid-response, Claude Code ends the turn with "Your computer went to sleep". Many
