@@ -33,6 +33,11 @@ PANES="$panes" LIVE="$(live_sessions)" awk -F'\t' -v OFS='\t' '
     n = split(ENVIRON["LIVE"], rows, "\n")
     for (i = 1; i <= n; i++) { split(rows[i], c, "\t"); sid_of[c[1]] = c[2] }
   }
+  # resurrect drops an empty pane title and shifts the rest left, so the folder is lost on restore; put both back.
+  # Its command was looked up by the wrong pid, so it is blanked.
+  $1 == "pane" && $7 ~ /^:\// && $8 ~ /^[01]$/ {
+    $11 = ":"; $10 = $9; $9 = $8; $8 = $7; $7 = "shell"
+  }
   $1 == "pane" {
     sid = sid_of[pane_of[$2 SUBSEP $3 SUBSEP $6]]
     if (sid != "") $11 = ":claude --resume " sid
