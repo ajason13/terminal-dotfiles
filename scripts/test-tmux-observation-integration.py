@@ -133,6 +133,30 @@ if(normalized.sessions[0].status!==expected) throw Error('dashboard parity');'''
             fire('UserPromptSubmit')
             fire('Stop', last_assistant_message='Is this one? No.')
             parity('ended')
+            # Esc ends the turn or its prompt; background subagents keep running.
+            for wait in (None, 'permission_prompt', 'elicitation_url_dialog'):
+                fire('UserPromptSubmit')
+                if wait:
+                    fire('Notification', notification_type=wait)
+                    parity('permission' if wait == 'permission_prompt' else 'question')
+                fire('Interrupt', source='user', reason='permission_denied' if wait else 'stop', via='terminal')
+                parity('ended')
+            fire('UserPromptSubmit')
+            fire('SubagentStart', agent_id='a')
+            fire('Interrupt', source='user', reason='stop', via='terminal', prompt_id='interrupted')
+            parity('active')
+            fire('SubagentStop', agent_id='a')
+            parity('ended')
+            # A late batch of the interrupted turn stays closed. A queued message runs
+            # after Esc under a new prompt id, with no new prompt event, and still completes.
+            fire('PostToolBatch', prompt_id='interrupted')
+            parity('ended')
+            fire('PostToolBatch', prompt_id='queued')
+            parity('active')
+            fire('Stop')
+            parity('ended')
+            table = subprocess.check_output([str(STATUS), 'table'], env=env, text=True)
+            assert '○ unseen' in table, 'a queued turn after an interrupt must still complete'
             # Old generations and unbound legacy files cannot re-open work.
             fire('UserPromptSubmit', session_id='wrong-session')
             parity('ended')

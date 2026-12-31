@@ -51,8 +51,8 @@ SHARED_OBSERVATIONS=''
 SHARED_OBSERVATIONS_READY=0
 
 # How long a busy marker stays believable without a heartbeat. `Stop` does not
-# fire when you interrupt a turn, so freshness - not mere existence - is what
-# keeps an abandoned marker from spinning forever. The floor is the longest gap
+# fire when you interrupt a turn, and the Interrupt hook may not be registered, so
+# freshness - not mere existence - keeps an abandoned marker from spinning forever. The floor is the longest gap
 # the hook can go without refreshing, i.e. one tool batch.
 BUSY_TTL="${TMUX_LLM_BUSY_TTL:-1200}"
 
