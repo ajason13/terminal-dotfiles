@@ -18,8 +18,9 @@ One line per top-level directory. Run `git ls-files <directory>` for its files.
 - `tmux/` - the tmux configuration and the `tmux-llm-status` helper.
 - `wezterm/` - the WezTerm configuration, modules, background manifests and inbox.
 
-The root holds the macOS install and uninstall scripts, the `Brewfile`, the README
-and the license.
+The root holds the macOS install and uninstall scripts, the `Brewfile`, the README,
+the license, and `AGENTS.md`, the rules for coding agents that change this
+repository. `CLAUDE.md` only imports it.
 
 ## Verification
 
