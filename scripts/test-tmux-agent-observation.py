@@ -112,6 +112,21 @@ class Observations(unittest.TestCase):
         self.assertEqual(self.read()['state'], 'ended')
         self.assertEqual(self.read(now=self.now + obs.TTL_NS)['state'], 'unknown')
 
+    def test_only_a_lead_stop_records_a_closing_question(self):
+        self.fire('UserPromptSubmit')
+        self.fire('SubagentStart', agent='a')
+        self.fire('Stop', agent='a', notification='closing_question')
+        self.assertEqual(self.read()['state'], 'active')
+        self.fire('Notification', notification='closing_question')
+        self.assertEqual(self.read()['state'], 'active')
+        self.fire('SubagentStop', agent='a')
+        self.fire('StopFailure', notification='closing_question')
+        self.assertEqual(self.read()['state'], 'ended')
+        self.fire('Stop', notification='closing_question')
+        self.assertEqual(self.read()['state'], 'question')
+        self.fire('Stop')
+        self.assertEqual(self.read()['state'], 'ended')
+
     def test_end_invalidates_and_old_session_cannot_update_new(self):
         self.fire('UserPromptSubmit')
         self.fire('SessionEnd')
