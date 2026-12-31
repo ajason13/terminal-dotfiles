@@ -15,7 +15,8 @@ usage() {
   cat <<'EOF'
 Usage: ./install-macos.sh [--copy|--link] [--dry-run]
 
-  --copy     Copy WezTerm, tmux, Neovim, and Codex files into their home-directory locations.
+  --copy     Copy WezTerm, tmux, Neovim, Codex, and Claude Code files, and helper commands,
+             into their home-directory locations. Never writes ~/.claude/settings.json.
   --link     Symlink live config to this dotfiles folder. Best while editing locally.
   --dry-run  Print planned actions without changing files.
   --skip-backgrounds     Do not download the wallpaper bundles.

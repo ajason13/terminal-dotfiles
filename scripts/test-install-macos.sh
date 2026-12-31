@@ -45,6 +45,10 @@ directory_mode() {
 }
 run_install() { DOTFILES_TARGET_HOME="$1" bash "$fixture/install-macos.sh" --skip-backgrounds "${@:2}" >/dev/null; }
 run_uninstall() { DOTFILES_TARGET_HOME="$1" bash "$fixture/uninstall-macos.sh" "${@:2}" >/dev/null; }
+help_text="$(bash "$fixture/install-macos.sh" --help)"
+for managed in WezTerm tmux Neovim Codex 'Claude Code'; do
+  grep -Fq "$managed" <<< "$help_text" || { printf 'FAIL: --help does not mention %s\n' "$managed" >&2; exit 1; }
+done
 # Check the registration contract in every install mode without personal settings.
 for mode in copy link; do
   for preview in false true; do
