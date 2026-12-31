@@ -282,7 +282,7 @@ def maintain_store(directory, now, key, reclaim):
             old = load(directory, record_key)
             if not valid(old):
                 raise ValueError('invalid retained record')
-            if now >= old['order'] and now - old['order'] >= TTL_NS:
+            if reclaimable(old, now):
                 os.unlink(name, dir_fd=directory)
                 continue
         records.add(record_key)
@@ -333,8 +333,20 @@ def alive(record):
             and descendant(record['actor']['pid'], record['pane']))
 
 
-def fresh(facts, now):
-    return {key: fact for key, fact in facts.items() if 0 <= now - fact['at'] < TTL_NS}
+def reclaimable(record, now):
+    """Keep a live session's record: it sends nothing while it waits, and only SessionStart recreates it."""
+    if now - record['order'] < TTL_NS:
+        return False
+    try:
+        return record['closed'] or not alive(record)
+    except (OSError, ValueError):
+        return True
+
+
+def current(facts, now):
+    """A wait has no TTL, because a prompt can wait all night; every other fact expires."""
+    return {key: fact for key, fact in facts.items()
+            if key.startswith('wait:') or 0 <= now - fact['at'] < TTL_NS}
 
 
 def decision(record, identity, now):
@@ -343,7 +355,7 @@ def decision(record, identity, now):
         return unknown
     if record['order'] > now or not alive(record):
         return unknown
-    facts = fresh(record['facts'], now)
+    facts = current(record['facts'], now)
     agents = sum(key.startswith('agent:') for key in facts)
     for state in ('permission', 'question', 'active', 'ended'):
         winning = [fact['at'] for fact in facts.values() if fact['kind'] == state]
@@ -354,7 +366,7 @@ def decision(record, identity, now):
 
 def reduce_event(record, event, agent, ntype, now):
     """Only this reducer knows semantics; per-fact TTLs cannot renew each other."""
-    facts = fresh(record['facts'], now)
+    facts = current(record['facts'], now)
     owner = digest(agent or 'lead')
     wait = 'wait:' + owner
     child = 'agent:' + owner

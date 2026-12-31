@@ -393,7 +393,7 @@ explain_pane() {
   [[ "$SESSION_PANES" != *" $target "* ]] || sessions=yes
   classify_pane "$target" "$command" "$title"
   printf 'Table: %s; winning rule: %s\n' "$PANE_STATE" "$PANE_REASON"
-  printf 'Shared hook reader: %s (permission/question > active > observed turn end; 20-minute per-fact expiry)\n' "$( [[ -x "${TMUX_AGENT_OBSERVATION_BIN:-${HOME:-}/.local/bin/tmux-agent-observation}" ]] && echo enabled || echo unavailable-legacy-mode )"
+  printf 'Shared hook reader: %s (permission/question > active > observed turn end; 20-minute expiry, except waits)\n' "$( [[ -x "${TMUX_AGENT_OBSERVATION_BIN:-${HOME:-}/.local/bin/tmux-agent-observation}" ]] && echo enabled || echo unavailable-legacy-mode )"
   printf 'Legacy/fallback precedence: needs > subagents > fresh busy > spinner > active title > waiting title > agent title/command > table session > none\n'
   if is_pane_blocked "$target"; then
     needs=present
