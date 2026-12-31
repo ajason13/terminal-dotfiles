@@ -24,10 +24,20 @@ The reset spans are rendered as time remaining rather than a wall-clock time, so
 the number reads without arithmetic; the parenthetical is dropped when the
 payload carries no reset or the window has already rolled over.
 
-The only subprocesses left are a local `git rev-parse`, when the payload carries
-no worktree branch, and one `date +%s`, when there is a reset to measure against
-- macOS ships bash 3.2, which has no `$EPOCHSECONDS`. Nothing touches the
-network or reads a file, so a render never waits on one.
+A render starts only short local processes. `jq` runs eight times, once per
+value it reads. `git rev-parse` runs when the payload carries no worktree branch.
+`date +%s` runs once at most, because macOS ships bash 3.2, which has no
+`$EPOCHSECONDS`. Small text tools such as `cat` and `tr` do the rest. Nothing
+touches the network.
+
+**It also feeds the agent table.** Inside tmux, each render writes
+`<pane>.meta` under `$TMUX_LLM_STATE_HOME/panes/` (default
+`~/.local/state/tmux-llm/panes/`). The file holds the time, model, context
+percentage, both rate-limit percentages and resets, and the branch. The `Ctrl-a A`
+table reads ctx, model and branch from there, and shows `-` for a pane whose status
+line has not rendered. Its account limits use the newest reading from any pane. The script uses `mkdir` and
+`mv` for this write, after it prints the line. A failed write does not affect the
+line.
 
 **No path.** A path segment sat between branch and rate-limit usage, rendering
 `cwd` relative to the worktree root. Under one window per task `cwd` is the
@@ -71,5 +81,6 @@ the installed script by hand:
 
 The activity hooks are listed under [Status bar markers](agent-status.md#status-bar-markers).
 The retired CRM-org tracker no longer feeds the status line.
-Hooks added to a running session may need `/hooks` opened once, or a restart,
-before they take effect.
+Claude Code normally [picks up hook edits](https://code.claude.com/docs/en/hooks-guide)
+in a running session within a few seconds. If a hook does not appear in `/hooks`,
+restart the session.
