@@ -69,6 +69,7 @@ jobs:
       - name: Run script test suites
         run: |
           bash scripts/test-check-shell.sh
+          bash scripts/test-verify.sh
           bash scripts/test-install-macos.sh
           bash scripts/test-codex-restore.sh
           bash scripts/test-tmux-agent-resume.sh
