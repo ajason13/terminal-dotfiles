@@ -69,7 +69,6 @@ from the core Brewfile; install only what you use.
 | Neovim Git UI shortcut | `brew install lazygit` for `<leader>gg`; other editing features do not require it. |
 | Dashboard preview/browser tests | Node 22+ with npm and Python 3 (`brew install node python` if absent). Run the locked npm install and Chromium setup from the [dashboard guide](../dashboard/README.md#verify); Python runs its local preview server. |
 | Repository shell/Lua checks | `brew install shellcheck lua`; Bash syntax checks use macOS Bash. CI uses Lua 5.4; the harness also accepts `lua` or LuaJIT. Neovim verification also uses the core editor, Git, tree-sitter CLI and C compiler, plus network access. |
-| Salesforce leases | Explicit opt-in, manual hooks and identity mapping in [Salesforce Org Leases](../README.md#salesforce-org-leases). Installing packages does not enable leases or configure Salesforce credentials. |
 
 For local shell and Lua verification, run from the repository root:
 
@@ -107,16 +106,15 @@ restores it through the same inventory.
 dotfiles-doctor --repo /path/to/terminal-dotfiles
 # Select optional integrations explicitly; repeat the flag as needed:
 ./bin/dotfiles-doctor --integration claude --integration codex
-./bin/dotfiles-doctor --integration leases
 ```
 
-Use `--home /path/to/installation` (or `DOTFILES_TARGET_HOME`) to inspect another
-installation. Checks use the invoking process's PATH. Each line starts with
-`OK`, `FAIL`, `WARN` (manual verification needed), or `OFF` (optional checks not
-selected, or inspected leases disabled). Exit **0** means no checked failure,
-**1** means at least one failure, and **2** means invalid arguments. Missing or
-unsupported Python exits nonzero before checks run. Exit 0 does not certify
-account access, model availability, runtime hooks, or live integrations.
+Use `--home /path/to/installation` (or `DOTFILES_TARGET_HOME`) to inspect
+another installation. Checks use the invoking process's PATH. Each line starts
+with `OK`, `FAIL`, `WARN` (manual verification needed), or `OFF` (optional
+checks not selected). Exit **0** means no checked failure, **1** means at least
+one failure, and **2** means invalid arguments. Missing or unsupported Python
+exits nonzero before checks run. Exit 0 does not certify account access, model
+availability, runtime hooks, or live integrations.
 
 The core inventory follows the [Brewfile](../Brewfile). Executable probes use
 only version flags, with a two-second and 64 KiB output limit per probe (including
@@ -137,7 +135,6 @@ Optional selections:
 | `github` | `gh` on PATH; authentication and repository access are not checked. |
 | `dashboard` | Node 22+, npm and Python presence; the live exporter still targets tmux 3.7. npm packages, browser installation and live collection are not checked. |
 | `checks` | ShellCheck and `lua` on PATH; use the documented suites to verify the configuration. |
-| `leases` | Inspected environment/global settings enable flag; when enabled, the four documented lease hook registrations. Identity mapping, lease state and live org access remain manual. Selecting this check does not enable leases. |
 
 Settings reads are limited to regular files up to 64 KiB. Settings-file
 symlinks are rejected except the installer-managed Codex link to the selected

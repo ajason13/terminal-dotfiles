@@ -22,7 +22,6 @@ Homebrew dependency guide below are for Macs.
 | --- | --- |
 | Agent markers, hook registration, session ordering | [Agent activity](docs/agent-status.md) |
 | Claude status-line settings | [Claude status line](docs/claude-statusline.md) |
-| Optional Salesforce coordination | [Org leases](docs/salesforce-leases.md) |
 | Optional tools and reboot recovery | [Tools and persistence](docs/optional-tools.md), [Codex recovery](docs/codex-restore.md) |
 | Optional dashboard, fixtures and live opt-in | [Night Pass](dashboard/README.md) |
 | Wallpaper rotation, inbox and publishing | [Backgrounds](docs/backgrounds.md) |
@@ -97,9 +96,6 @@ require separate plugin setup.
 - Codex defaults to `gpt-6.1-sol` with `medium` reasoning for routine sessions
   and includes pinned Astra and Sol profiles for research, architecture, and
   implementation.
-- Claude Code sessions can take advisory leases on shared Salesforce orgs, so two
-  agents do not run tests against the same org at once. Off until
-  `SF_LEASE_ENABLE` is set - see Salesforce Org Leases.
 
 ## Status bar markers
 
@@ -171,11 +167,8 @@ Copy mode installs files into:
 ~/.codex/{deep-researcher,lead-architect,builder}.config.toml
 ~/.local/bin/codex-role
 ~/.local/bin/codex-budget
-~/.local/bin/sf-org-resolve
-~/.local/bin/sf-lease
 ~/.local/bin/tmux-session-to-end
 ~/.claude/statusline.sh
-~/.claude/hooks/sf-lease-{guard,post,end,table}.sh
 ~/.claude/hooks/tmux-agent-depth.sh
 ```
 
@@ -184,10 +177,9 @@ Directory installs back up the complete prior directory, carry local-only files
 forward, and replace managed entries without following destination symlinks.
 Unchanged reinstalls retain the original backup. Skill backups are stored under
 `~/.codex/skill-backups/`, outside skill discovery.
-`~/.claude/settings.json` is never written: see Claude Code Status Line and
-Salesforce Org Leases for the settings and hook snippets to merge by hand. The lease hooks stay inert
-after installation until `SF_LEASE_ENABLE` is set, so installing them changes
-nothing about how a session behaves.
+`~/.claude/settings.json` is never written. Merge the
+[status line setting](docs/claude-statusline.md#claude-code-settings-manual-step)
+and the [hook registrations](docs/agent-status.md#registering-the-hooks) by hand.
 
 ## Local Editing Mode
 
@@ -211,11 +203,8 @@ This symlinks:
 ~/.codex/{deep-researcher,lead-architect,builder}.config.toml -> codex/profiles/*
 ~/.local/bin/codex-role -> codex/bin/codex-role
 ~/.local/bin/codex-budget -> codex/bin/codex-budget.mjs
-~/.local/bin/sf-org-resolve -> bin/sf-org-resolve
-~/.local/bin/sf-lease -> bin/sf-lease
 ~/.local/bin/tmux-session-to-end -> bin/tmux-session-to-end
 ~/.claude/statusline.sh -> claude/statusline.sh
-~/.claude/hooks/sf-lease-{guard,post,end,table}.sh -> claude/hooks/*
 ~/.claude/hooks/tmux-agent-depth.sh -> claude/hooks/tmux-agent-depth.sh
 ```
 
@@ -314,46 +303,6 @@ See [Claude Code Status Line](docs/claude-statusline.md#claude-code-status-line)
 
 See [Claude Code settings (manual step)](docs/claude-statusline.md#claude-code-settings-manual-step).
 
-## Salesforce Org Leases
-
-See [Salesforce Org Leases](docs/salesforce-leases.md#salesforce-org-leases).
-
-### The three pieces
-
-See [The three pieces](docs/salesforce-leases.md#the-three-pieces).
-
-### Arming it, in this order
-
-See [Arming it, in this order](docs/salesforce-leases.md#arming-it-in-this-order).
-
-### Knobs
-
-See [Knobs](docs/salesforce-leases.md#knobs).
-
-### Day to day
-
-See [Day to day](docs/salesforce-leases.md#day-to-day).
-
-### When the store wedges
-
-See [When the store wedges](docs/salesforce-leases.md#when-the-store-wedges).
-
-### Where the real identifiers live
-
-See [Where the real identifiers live](docs/salesforce-leases.md#where-the-real-identifiers-live).
-
-### Adding a third repo to the map
-
-See [Adding a third repo to the map](docs/salesforce-leases.md#adding-a-third-repo-to-the-map).
-
-### Known gaps
-
-See [Known gaps](docs/salesforce-leases.md#known-gaps).
-
-### Verifying it end to end
-
-See [Verifying it end to end](docs/salesforce-leases.md#verifying-it-end-to-end).
-
 ## Local Overrides
 
 Machine-local overrides are ignored by Git.
@@ -440,11 +389,10 @@ Remove this setup without restoring old files:
 ./uninstall-macos.sh --remove-only
 ```
 
-Uninstall removes the two lease binaries and the four
-`~/.claude/hooks/sf-lease-*.sh` scripts, but it cannot touch
-`~/.claude/settings.json`, since this repo never installs it. Remove those hook
-entries from that file by hand - and `unset SF_LEASE_ENABLE` - or they will point
-at scripts that are no longer there, which errors on every Bash call.
+Uninstall removes the hook and status-line scripts, but it does not edit
+`~/.claude/settings.json`, since this repo never installs it. Remove their entries
+from that file by hand, or they will point at scripts that are no longer there,
+which errors each time the hook fires.
 
 ## Verification
 

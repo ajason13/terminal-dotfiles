@@ -19,7 +19,7 @@ import tomllib
 
 LIMIT = 64 * 1024
 TIMEOUT = 2
-INTEGRATIONS = ('claude', 'codex', 'github', 'dashboard', 'checks', 'leases')
+INTEGRATIONS = ('claude', 'codex', 'github', 'dashboard', 'checks')
 
 
 def probe(argv):
@@ -182,27 +182,13 @@ class Doctor:
         self.report('OK' if found else 'FAIL', event,
                     'documented hook registered' if found else 'missing/unsupported hook registration; see README.md hook examples')
 
-    def claude(self, leases=False):
+    def claude(self):
         self.presence('claude')
-        if leases and not (self.home / '.claude/settings.json').exists() and os.environ.get('SF_LEASE_ENABLE', '').lower() not in ('1', 'on', 'true', 'yes'):
-            self.report('OFF', 'leases', 'disabled; no global settings or enabled environment flag')
-            return
         config = self.read_settings('.claude/settings.json', json.loads)
         if config is None:
             return
         if config.get('disableAllHooks') is True:
             self.report('FAIL', 'claude hooks', 'disabled by global settings; review hook configuration')
-        if leases:
-            env = config.get('env', {})
-            armed = os.environ.get('SF_LEASE_ENABLE', env.get('SF_LEASE_ENABLE', '') if isinstance(env, dict) else '')
-            if str(armed).lower() not in ('1', 'on', 'true', 'yes'):
-                self.report('OFF', 'leases', 'disabled in inspected environment/settings; no lease store or identity mapping read')
-                return
-            for event, script, matcher in [('PreToolUse', 'guard', 'Bash'), ('PostToolUse', 'post', 'Bash'),
-                                           ('SessionEnd', 'end', None), ('SessionStart', 'table', None)]:
-                self.hook(config, event, f'.claude/hooks/sf-lease-{script}.sh', matcher)
-            self.report('WARN', 'leases', 'registration only; identity mapping and live org access require manual verification')
-            return
         for event in ('UserPromptSubmit', 'PostToolBatch', 'Stop', 'StopFailure',
                       'SubagentStart', 'SubagentStop', 'SessionStart', 'SessionEnd', 'Notification'):
             self.hook(config, event, '.claude/hooks/tmux-agent-depth.sh',
@@ -267,8 +253,6 @@ def main():
             doctor.report('OFF', name, 'optional checks not selected; use --integration ' + name)
         elif name == 'claude':
             doctor.claude()
-        elif name == 'leases':
-            doctor.claude(leases=True)
         elif name == 'codex':
             doctor.codex()
         elif name == 'github':

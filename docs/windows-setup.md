@@ -7,7 +7,7 @@ launches `wsl.exe` into the Linux user's home and attaches the most recently use
 tmux session, creating `main` when no server exists.
 
 This guide covers the terminal and tmux workflow. It does not install the optional
-Neovim configuration, Codex/Claude tooling or Salesforce integrations. Do not run
+Neovim configuration or Codex/Claude tooling. Do not run
 `install-macos.sh` or the Brewfile for this setup.
 
 For the native Codex desktop workflow, install the shared instructions and skills

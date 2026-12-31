@@ -47,8 +47,7 @@ class DoctorTests(unittest.TestCase):
             else:
                 source.mkdir(exist_ok=True)
             target.symlink_to(source)
-        self.env = patch.dict(os.environ, {'PATH': str(self.home / '.local/bin') + os.pathsep + str(self.fakebin) + os.pathsep + os.defpath,
-                                          'SF_LEASE_ENABLE': ''})
+        self.env = patch.dict(os.environ, {'PATH': str(self.home / '.local/bin') + os.pathsep + str(self.fakebin) + os.pathsep + os.defpath})
         self.env.start()
         self.addCleanup(self.env.stop)
         self.check = doctor.Doctor(self.repo, self.home)
@@ -148,26 +147,6 @@ class DoctorTests(unittest.TestCase):
         start = time.monotonic()
         self.assertIn('FAIL', self.output(self.check.claude))
         self.assertLess(time.monotonic() - start, 1)
-
-    def test_disabled_leases_skip_identity_files(self):
-        self.binary('claude')
-        self.assertIn('OFF leases', self.output(self.check.claude, True))
-        self.claude_settings({'env': {'SF_LEASE_ENABLE': 'typo', 'SECRET_TOKEN': 'secret'}})
-        self.assertIn('OFF leases', self.output(self.check.claude, True))
-        self.assertFalse((self.home / '.local/state/sf-leases').exists())
-
-    def test_enabled_lease_registrations(self):
-        self.binary('claude')
-        os.environ.pop('SF_LEASE_ENABLE', None)
-        config = {'env': {'SF_LEASE_ENABLE': 'true'}, 'hooks': {}}
-        for event, script, matcher in [('PreToolUse', 'guard', 'Bash'), ('PostToolUse', 'post', 'Bash'),
-                                       ('SessionEnd', 'end', ''), ('SessionStart', 'table', '')]:
-            config['hooks'][event] = [{'matcher': matcher, 'hooks': [{'type': 'command',
-                'command': f'$HOME/.claude/hooks/sf-lease-{script}.sh'}]}]
-        self.claude_settings(config)
-        output = self.output(self.check.claude, True)
-        self.assertNotIn('FAIL', output)
-        self.assertIn('registration only', output)
 
     def test_codex_toml_is_not_executed_or_disclosed(self):
         marker = self.root / 'executed'
