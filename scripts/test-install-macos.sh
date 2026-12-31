@@ -59,13 +59,13 @@ for mode in copy link; do
     install_args=("--$mode" --skip-backgrounds)
     if [[ "$preview" == true ]]; then install_args+=(--dry-run); fi
     notice="$(DOTFILES_TARGET_HOME="$target_home" bash "$fixture/install-macos.sh" "${install_args[@]}")"
-    for event in UserPromptSubmit PostToolBatch Stop StopFailure SubagentStart SubagentStop SessionStart SessionEnd Notification; do
+    for event in UserPromptSubmit PostToolBatch Stop StopFailure SubagentStart SubagentStop SessionStart SessionEnd Notification Interrupt; do
       if ! grep -Eq "^  $event +-> ~/.claude/hooks/tmux-agent-depth.sh$" <<< "$notice"; then
         printf 'FAIL: %s missing from %s notice (dry-run=%s)\n' "$event" "$mode" "$preview" >&2
         exit 1
       fi
     done
-    for guidance in 'permission_prompt|elicitation_dialog' 'README.md#registering-the-hooks' \
+    for guidance in 'permission_prompt|elicitation_dialog|elicitation_url_dialog' 'README.md#registering-the-hooks' \
       'Append to existing arrays' 'preserving other hooks'; do
       grep -Fq "$guidance" <<< "$notice" || { printf 'FAIL: notice missing %s\n' "$guidance" >&2; exit 1; }
     done

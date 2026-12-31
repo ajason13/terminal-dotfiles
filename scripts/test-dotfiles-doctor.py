@@ -7,6 +7,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -97,8 +98,8 @@ class DoctorTests(unittest.TestCase):
 
     def full_hooks(self):
         events = ('UserPromptSubmit', 'PostToolBatch', 'Stop', 'StopFailure', 'SubagentStart',
-                  'SubagentStop', 'SessionStart', 'SessionEnd', 'Notification')
-        return {'hooks': {event: [{**({'matcher': 'permission_prompt|elicitation_dialog'} if event == 'Notification' else {}),
+                  'SubagentStop', 'SessionStart', 'SessionEnd', 'Notification', 'Interrupt')
+        return {'hooks': {event: [{**({'matcher': 'permission_prompt|elicitation_dialog|elicitation_url_dialog'} if event == 'Notification' else {}),
                                   'hooks': [{'type': 'command', 'command': '$HOME/.claude/hooks/tmux-agent-depth.sh'}]}]
                           for event in events},
                 'statusLine': {'type': 'command', 'command': '~/.claude/statusline.sh'}}
@@ -234,6 +235,29 @@ class DoctorTests(unittest.TestCase):
         self.assertIn('FAIL StopFailure', output)
         self.assertIn('FAIL Notification', output)
         self.assertIn('OK UserPromptSubmit', output)
+
+    def test_a_registration_without_the_newer_events_only_warns(self):
+        self.binary('claude')
+        config = self.full_hooks()
+        self.claude_settings(config)
+        self.assertIn('OK Interrupt', self.output(self.check.claude))
+        del config['hooks']['Interrupt']
+        config['hooks']['Notification'][0]['matcher'] = 'permission_prompt|elicitation_dialog'
+        self.claude_settings(config)
+        output = self.output(self.check.claude)
+        self.assertNotIn('FAIL', output)
+        self.assertIn('WARN Interrupt', output)
+        self.assertIn('WARN Notification', output)
+
+    def test_recipe_and_installer_list_the_doctors_events(self):
+        recipe = (ROOT / 'docs/agent-status.md').read_text().split('### Registering the hooks')[1]
+        hooks = json.loads(recipe.split('```json')[1].split('```')[0])['hooks']
+        self.assertEqual(set(hooks), set(doctor.CLAUDE_EVENTS))
+        self.assertEqual(hooks['Notification'][0]['matcher'], doctor.NOTIFICATION_MATCHER)
+        notice = (ROOT / 'install-macos.sh').read_text()
+        listed = re.findall(r"^  printf '  (\w+) +-> ~/.claude/hooks/tmux-agent-depth.sh", notice, re.M)
+        self.assertEqual(sorted(listed), sorted(doctor.CLAUDE_EVENTS))
+        self.assertIn('matcher: ' + doctor.NOTIFICATION_MATCHER, notice)
 
     def test_malformed_settings_do_not_leak_and_are_bounded(self):
         self.binary('claude')
