@@ -1,0 +1,36 @@
+# Map for scripts/verify.sh: kind|script|tools|paths
+#   suite   A test suite. It also runs when its own file changes.
+#   check   A static check. It never counts as a test for the files it matches.
+#   nested  A suite that another suite runs. The third field names that suite.
+# Tools are space-separated; a/b means either one. The interpreter is implied.
+# Paths are shell patterns, where * also matches "/".
+# Workers start suites in this order, so keep the slowest first.
+suite|test-tmux-llm-status.sh|tmux jq python3 git node|tmux/tmux-llm-status tmux/tmux.conf claude/hooks/tmux-agent-depth.sh
+nested|test-tmux-completion.py|test-tmux-llm-status.sh|
+suite|test-nvim.sh|nvim tree-sitter git curl tar cc/gcc/clang|nvim/*.lua nvim/lazy-lock.json
+suite|test-test-nvim.sh|nvim|scripts/test-nvim.sh nvim/lazy-lock.json
+suite|test-install-macos.sh||install-macos.sh uninstall-macos.sh scripts/install-targets.sh wezterm/modules/background_manifests/*
+suite|test-codex-restore.sh|jq python3|bin/codex-restore codex/config.toml install-macos.sh uninstall-macos.sh scripts/install-targets.sh
+suite|test-dotfiles-doctor.py||bin/dotfiles-doctor scripts/install-targets.sh
+suite|test-crash-recover.py||bin/crash-recover
+suite|test-tmux-agent-observation.py||bin/tmux-agent-observation
+suite|test-tmux-observation-integration.py|tmux jq git node|bin/tmux-agent-observation claude/hooks/tmux-agent-depth.sh tmux/tmux-llm-status dashboard/src/tmux-collector.mjs dashboard/src/import-snapshot.mjs dashboard/src/hook-observations.mjs dashboard/src/observation-contract.mjs dashboard/src/session-contract.mjs dashboard/src/live-constants.mjs dashboard/src/tmux-classifier.mjs dashboard/src/tmux-frame.mjs
+suite|test-tmux-agent-depth.sh|jq|claude/hooks/tmux-agent-depth.sh
+suite|test-tmux-agent-resume.sh|jq|bin/tmux-agent-resume
+suite|test-tmux-agent-wake.sh|tmux jq python3 perl|bin/tmux-agent-wake
+suite|test-tmux-platform.sh|tmux|tmux/tmux.conf
+suite|test-statusline.sh|jq git|claude/statusline.sh
+suite|test-codex-budget.mjs|git|codex/bin/codex-budget.mjs
+suite|test-check-background-inbox.sh||scripts/check-background-inbox.sh scripts/lib/background-inbox.sh wezterm/assets/inbox/_sample/*
+suite|test-import-background-inbox.sh|perl|scripts/import-background-inbox.sh scripts/check-background-inbox.sh scripts/list-background-inbox.sh scripts/lib/background-inbox.sh wezterm/assets/inbox/_sample/*
+suite|test-list-background-inbox.sh||scripts/list-background-inbox.sh scripts/check-background-inbox.sh scripts/lib/background-inbox.sh
+suite|test-check-manifest-paths.sh||scripts/check-manifest-paths.sh
+suite|test-publish-backgrounds.sh|shasum|scripts/publish-backgrounds.sh scripts/background-bundles.sh scripts/check-background-assets.sh
+suite|test-fetch-backgrounds.sh|shasum curl|scripts/fetch-backgrounds.sh scripts/background-bundles.sh
+suite|test-backgrounds-lua.sh|lua5.4/lua5.3/lua/luajit|wezterm/modules/backgrounds.lua wezterm/modules/backgrounds_test.lua wezterm/modules/background_manifests/*
+suite|test-links-lua.sh|lua5.4/lua5.3/lua/luajit|wezterm/modules/links.lua wezterm/modules/links_test.lua wezterm/modules/general.lua wezterm/modules/platform_test.lua wezterm/.wezterm.lua
+suite|test-check-shell.sh||scripts/check-shell.sh
+suite|test-verify.sh|git|scripts/verify.sh scripts/verify-suites.txt
+check|check-shell.sh||*.sh bin/codex-restore bin/tmux-agent-resume bin/tmux-agent-wake bin/tmux-session-to-end codex/bin/codex-role tmux/tmux-llm-status
+check|check-shell.sh --lint|shellcheck|*.sh bin/codex-restore bin/tmux-agent-resume bin/tmux-agent-wake bin/tmux-session-to-end codex/bin/codex-role tmux/tmux-llm-status
+check|check-manifest-paths.sh||wezterm/modules/background_manifests/*
