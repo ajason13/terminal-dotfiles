@@ -69,6 +69,27 @@ class DoctorTests(unittest.TestCase):
             method(*args)
         return stream.getvalue()
 
+    def git(self, cwd, *args):
+        # Drop inherited GIT_* so a hook-launched run can never touch a real repository.
+        env = {key: value for key, value in os.environ.items() if not key.startswith('GIT_')}
+        env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM='1')
+        subprocess.run(['git', '-C', str(cwd), '-c', 'user.name=fixture', '-c', 'user.email=fixture@example.invalid', *args],
+                       check=True, capture_output=True, env=env, timeout=30)
+
+    def worktree(self):
+        """Commit the installed fixture checkout and return a real worktree of it."""
+        self.git(self.repo, 'init', '-q')
+        self.git(self.repo, 'add', '-A')
+        self.git(self.repo, 'commit', '-qm', 'fixture')
+        path = self.root / 'worktree'
+        self.git(self.repo, 'worktree', 'add', '-q', '-b', 'fixture-branch', str(path))
+        return path
+
+    def relink(self, target, source):
+        path = self.home / target
+        path.unlink()
+        path.symlink_to(source)
+
     def claude_settings(self, data):
         # Replace fixture link so test writes never follow it to source.
         path = self.home / '.claude/settings.json'
@@ -103,6 +124,74 @@ class DoctorTests(unittest.TestCase):
         (self.repo / 'bin/dotfiles-doctor').chmod(0o644)
         self.assertIn('not executable', self.output(self.check.targets))
         self.assertEqual(other.read_text(), 'unrelated')
+
+    def test_worktree_warns_about_links_into_the_main_checkout(self):
+        check = doctor.Doctor(self.worktree(), self.home)
+        lines = self.output(check.targets).splitlines()
+        self.assertEqual(len(lines), len(self.rows))
+        for line in lines:
+            self.assertRegex(line, r'^WARN .*another checkout of this repository')
+            self.assertNotIn('rerun installer', line)
+        self.assertFalse(check.failed)
+        (self.repo / 'bin/dotfiles-doctor').chmod(0o644)
+        self.assertIn('FAIL .local/bin/dotfiles-doctor: not executable', self.output(check.targets))
+
+    def test_worktree_still_fails_unverified_links(self):
+        worktree = self.worktree()
+        clone = self.root / 'clone'
+        self.git(self.root, 'clone', '-q', str(self.repo), str(clone))
+        # A .git file naming the real repository is forgeable, so it proves nothing.
+        forged = self.root / 'forged'
+        (forged / 'tmux').mkdir(parents=True)
+        (forged / 'tmux/tmux.conf').write_text('unrelated')
+        (forged / '.git').write_text(f'gitdir: {self.repo}/.git\n')
+        # Git keeps listing a deleted worktree until it is pruned.
+        replaced = self.root / 'replaced'
+        self.git(self.repo, 'worktree', 'add', '-q', '--detach', str(replaced))
+        (replaced / '.git').unlink()
+        for source, message in ((clone / 'tmux/tmux.conf', 'wrong link'),
+                                (forged / 'tmux/tmux.conf', 'wrong link'),
+                                (replaced / 'tmux/tmux.conf', 'wrong link'),
+                                (self.repo / 'codex/AGENTS.md', 'wrong link'),
+                                (self.repo / 'tmux/absent', 'stale link')):
+            with self.subTest(source=source.relative_to(self.root)):
+                self.relink('.tmux.conf', source)
+                check = doctor.Doctor(worktree, self.home)
+                line = next(line for line in self.output(check.targets).splitlines() if ' .tmux.conf:' in line)
+                self.assertTrue(line.startswith(f'FAIL .tmux.conf: {message}'), line)
+                self.assertIn('not a worktree', line)
+                self.assertTrue(check.failed)
+
+    def test_links_elsewhere_fail_without_git_proof(self):
+        worktree = self.worktree()
+        probe = doctor.probe
+
+        def no_git(argv):
+            if argv[0] == 'git':
+                raise FileNotFoundError('git')
+            return probe(argv)
+
+        with patch.object(doctor, 'probe', side_effect=no_git):
+            self.assertIn('FAIL .tmux.conf: wrong link', self.output(doctor.Doctor(worktree, self.home).targets))
+        # An unpacked copy inside some other repository is not one of its checkouts.
+        (worktree / '.git').unlink()
+        self.git(self.root, 'init', '-q')
+        (self.root / 'tmux').mkdir()
+        (self.root / 'tmux/tmux.conf').write_text('unrelated')
+        self.relink('.tmux.conf', self.root / 'tmux/tmux.conf')
+        output = self.output(doctor.Doctor(worktree, self.home).targets)
+        self.assertIn('FAIL .tmux.conf: wrong link', output)
+        self.assertNotIn('WARN', output)
+
+    def test_cli_exit_code_from_worktree(self):
+        for name in ('cc', 'curl', 'tmux', 'nvim', 'tree-sitter', 'rg', 'jq', 'wezterm', 'code'):
+            (self.fakebin / name).symlink_to('/bin/echo')
+        command = [sys.executable, str(ROOT / 'bin/dotfiles-doctor'), '--repo', str(self.worktree()), '--home', str(self.home)]
+        result = subprocess.run(command, capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('WARN .tmux.conf', result.stdout)
+        self.relink('.tmux.conf', self.root / 'absent')
+        self.assertEqual(subprocess.run(command, capture_output=True, timeout=30).returncode, 1)
 
     def test_tools_missing_old_supported_and_private_output(self):
         with patch('shutil.which', return_value=None):
