@@ -278,6 +278,33 @@ fire_notification permission_prompt
 fire_with_source SessionStart resume
 check "resume clears a stale prompt" "clear" "$(needs_state)"
 
+# --- Esc ends the lead's turn, and only the lead's -----------------------------
+# Captured from Claude Code 2.1.358, without ids and paths. It never carries an agent_id.
+fire_interrupt() {  # reason [agent_id]
+  jq -nc --arg r "$1" --arg a "${2:-}" \
+    '{hook_event_name:"Interrupt",source:"user",reason:$r,via:"terminal"} + (if $a == "" then {} else {agent_id:$a} end)' \
+    | TMUX_PANE=%9 "$hook"
+}
+fire_lead UserPromptSubmit
+fire SubagentStart bg1
+fire_interrupt stop
+check "Esc during a turn clears busy" "idle" "$(busy_state)"
+check "Esc keeps a background subagent" "1" "$(count)"
+fire SubagentStop bg1
+fire_lead UserPromptSubmit
+fire_notification permission_prompt
+fire_interrupt permission_denied sub1
+check "a subagent's interrupt keeps the lead busy" "busy" "$(busy_state)"
+check "a subagent's interrupt keeps the lead blocked" "blocked" "$(needs_state)"
+fire_interrupt permission_denied
+check "Esc at a prompt clears blocked" "clear" "$(needs_state)"
+check "Esc at a prompt clears busy" "idle" "$(busy_state)"
+fire_notification elicitation_url_dialog
+check "a URL prompt marks blocked" "blocked" "$(needs_state)"
+fire_lead PostToolBatch
+check "answering a URL prompt clears it" "clear" "$(needs_state)"
+fire_lead Stop
+
 # --- handback: a turn that ends on a question is parked on you -----------------
 fire_stop_msg() {  # message [agent_id]
   jq -nc --arg m "$1" --arg a "${2:-}" \
@@ -313,13 +340,17 @@ helper_args() { cat "$HELPER_LOG"; : > "$HELPER_LOG"; }
 : > "$HELPER_LOG"
 fire_stop_msg 'Ship it?'
 check "a closing question reaches the helper as a flag only" \
-  "observe --event Stop --session  --agent  --notification closing_question" "$(helper_args)"
+  "observe --event Stop --session  --agent  --notification closing_question --prompt " "$(helper_args)"
 TMUX_LLM_HANDBACK=0 fire_stop_msg 'Ship it?'
 check "TMUX_LLM_HANDBACK=0 sends no flag" \
-  "observe --event Stop --session  --agent  --notification " "$(helper_args)"
+  "observe --event Stop --session  --agent  --notification  --prompt " "$(helper_args)"
 fire_stop_msg 'Ship it?' sub1
 check "a subagent's question sends no flag" \
-  "observe --event Stop --session  --agent sub1 --notification " "$(helper_args)"
+  "observe --event Stop --session  --agent sub1 --notification  --prompt " "$(helper_args)"
+
+printf '{"hook_event_name":"Interrupt","prompt_id":"p-1"}' | TMUX_PANE=%9 "$hook"
+check "an interrupt tells the helper which prompt it ended" \
+  "observe --event Interrupt --session  --agent  --notification  --prompt p-1" "$(helper_args)"
 
 if (( failures > 0 )); then
   printf 'test-tmux-agent-depth: %d failure(s)\n' "$failures" >&2

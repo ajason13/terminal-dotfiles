@@ -41,9 +41,9 @@ working?" at all. Without the hooks registered, every Claude window sits on `◆
 forever and the spinner appears only during a fan-out.
 
 Busy is read as **fresh**, not merely present: `Stop` does not fire when you
-interrupt a turn, so an existence check alone would spin forever afterwards.
-`UserPromptSubmit` opens the turn, `PostToolBatch` heartbeats it, and
-`Stop`/`StopFailure` close it; the marker ages out after
+interrupt a turn, so without the `Interrupt` hook an existence check alone would
+spin forever afterwards. `UserPromptSubmit` opens the turn, `PostToolBatch`
+heartbeats it, and `Stop`/`StopFailure`/`Interrupt` close it; the marker ages out after
 `TMUX_LLM_BUSY_TTL` seconds (default 1200, comfortably above one tool batch).
 
 Claude completion evidence is separate from working/idle/blocked state. A
@@ -55,6 +55,9 @@ one. A new prompt, session start/end, or failure clears it. A session restart
 (including compact/resume) conservatively invalidates completion tracking until
 the next prompt. Missing IDs/hooks or an expired turn can miss a completion;
 they cannot substitute idle/title heuristics for completion evidence.
+`tmux-llm-status` does not receive `Interrupt`. A message that you queue before
+Esc runs next with no new `UserPromptSubmit`, so clearing the turn there would
+lose the completion of that queued turn.
 
 The badge means **an observed turn ending**, not passing tests, verified work,
 or a completed issue/PR. Like other [Stop observers](https://code.claude.com/docs/en/hooks#stop), it sees
@@ -191,21 +194,46 @@ appending to any array that already exists:
       { "hooks": [{ "type": "command", "command": "$HOME/.claude/hooks/tmux-agent-depth.sh", "timeout": 5 }] }
     ],
     "Notification": [
-      { "matcher": "permission_prompt|elicitation_dialog", "hooks": [{ "type": "command", "command": "$HOME/.claude/hooks/tmux-agent-depth.sh", "timeout": 5 }] }
+      { "matcher": "permission_prompt|elicitation_dialog|elicitation_url_dialog", "hooks": [{ "type": "command", "command": "$HOME/.claude/hooks/tmux-agent-depth.sh", "timeout": 5 }] }
+    ],
+    "Interrupt": [
+      { "hooks": [{ "type": "command", "command": "$HOME/.claude/hooks/tmux-agent-depth.sh", "timeout": 5 }] }
     ]
   }
 }
 ```
 
 The first four are the busy marker, the next two are depth, the next two
-reset a pane, and `Notification` is the blocked `!`. After Esc on a prompt, `!`
-stays until you next submit a prompt in that pane. Claude Code
-[documents](https://code.claude.com/docs/en/hooks#interrupt) an `Interrupt` event
-for this case (v2.1.335 or later), but the hook here does not handle it yet, so
-registering it has no effect. No event marks a prompt as approved, so an approved
-long-running tool keeps `!` until its batch finishes. Registering only some is
-fine - each state degrades to absent rather than wrong - but dropping `Stop`
-leaves every pane spinning until the TTL expires.
+reset a pane, `Notification` is the blocked `!`, and `Interrupt` clears the
+working marker or `!` when you press Esc. Registering only some is fine - each
+state degrades to absent rather than wrong - but dropping `Stop` leaves every
+pane spinning until the TTL expires.
+
+[`Interrupt`](https://code.claude.com/docs/en/hooks#interrupt) needs Claude Code
+2.1.335 or later. Leave it out on an older version, which skips an unknown event
+and shows a settings warning at each start; the other hooks still work. Without
+it, Esc leaves the working marker until your next prompt or the 20-minute expiry,
+and leaves `!` until your next prompt. `dotfiles-doctor` warns about a missing
+`Interrupt` and does not fail.
+
+`elicitation_url_dialog` is in the matcher because an MCP server that asks you to
+open a URL parks the turn as a form does. Your answer, or Esc, ends that tool
+call, so its `PostToolBatch` clears `!`.
+
+What Esc does, captured with Claude Code 2.1.358:
+
+- `Interrupt` fires for the lead only and names no agent. Background subagents
+  keep running, so their count stays.
+- Esc on a subagent's prompt sends no `Interrupt`. That agent's `PostToolBatch`
+  and `SubagentStop` follow. Its `Notification` does not name the agent, so `!`
+  is recorded as the lead's and can stay until the lead's next tool batch or prompt.
+- Esc also stops a foreground subagent, but sends no `SubagentStop` for it. The
+  count stays until your next prompt or the 20-minute expiry.
+- If you queued a message before Esc, it runs with no new `UserPromptSubmit`. The
+  pane shows no working marker until that turn's first tool batch.
+
+No event marks a prompt as approved, so an approved long-running tool keeps `!`
+until its batch finishes.
 
 ## tmux Session Order
 

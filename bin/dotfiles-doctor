@@ -23,6 +23,10 @@ TIMEOUT = 2
 # Installing from a temporary worktree would point the live configuration at it.
 INSTALL_FROM = 'from the main checkout, not a worktree'
 INTEGRATIONS = ('claude', 'codex', 'github', 'dashboard', 'checks')
+CLAUDE_EVENTS = ('UserPromptSubmit', 'PostToolBatch', 'Stop', 'StopFailure', 'SubagentStart',
+                 'SubagentStop', 'SessionStart', 'SessionEnd', 'Notification', 'Interrupt')
+OLD_NOTIFICATION_MATCHER = 'permission_prompt|elicitation_dialog'
+NOTIFICATION_MATCHER = OLD_NOTIFICATION_MATCHER + '|elicitation_url_dialog'
 
 
 def probe(argv):
@@ -187,10 +191,9 @@ class Doctor:
                            f'~/{relative}', str(self.home / relative),
                            f'"{self.home / relative}"'}
 
-    def hook(self, config, event, script, matcher=None):
+    def registered(self, config, event, script, matcher=None):
         hooks = config.get('hooks', {})
         entries = hooks.get(event, []) if isinstance(hooks, dict) else []
-        found = False
         if isinstance(entries, list):
             for entry in entries:
                 if not isinstance(entry, dict):
@@ -203,9 +206,8 @@ class Doctor:
                     continue
                 for hook in commands:
                     if isinstance(hook, dict) and hook.get('type') == 'command' and self.command_matches(hook.get('command'), script):
-                        found = True
-        self.report('OK' if found else 'FAIL', event,
-                    'documented hook registered' if found else 'missing/unsupported hook registration; see README.md hook examples')
+                        return True
+        return False
 
     def claude(self):
         self.presence('claude')
@@ -214,10 +216,17 @@ class Doctor:
             return
         if config.get('disableAllHooks') is True:
             self.report('FAIL', 'claude hooks', 'disabled by global settings; review hook configuration')
-        for event in ('UserPromptSubmit', 'PostToolBatch', 'Stop', 'StopFailure',
-                      'SubagentStart', 'SubagentStop', 'SessionStart', 'SessionEnd', 'Notification'):
-            self.hook(config, event, '.claude/hooks/tmux-agent-depth.sh',
-                      'permission_prompt|elicitation_dialog' if event == 'Notification' else None)
+        script = '.claude/hooks/tmux-agent-depth.sh'
+        for event in CLAUDE_EVENTS:
+            if self.registered(config, event, script, NOTIFICATION_MATCHER if event == 'Notification' else None):
+                self.report('OK', event, 'documented hook registered')
+            elif event == 'Interrupt':
+                # An older Claude Code rejects this name, so its absence is not a fault.
+                self.report('WARN', event, 'not registered; Esc leaves markers behind. Claude Code 2.1.335+ only; see docs/agent-status.md')
+            elif event == 'Notification' and self.registered(config, event, script, OLD_NOTIFICATION_MATCHER):
+                self.report('WARN', event, 'older matcher misses elicitation_url_dialog; see docs/agent-status.md')
+            else:
+                self.report('FAIL', event, 'missing/unsupported hook registration; see README.md hook examples')
         status = config.get('statusLine', {})
         found = isinstance(status, dict) and status.get('type') == 'command' and self.command_matches(status.get('command'), '.claude/statusline.sh')
         self.report('OK' if found else 'FAIL', 'statusLine',

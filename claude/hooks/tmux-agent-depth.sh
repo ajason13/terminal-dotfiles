@@ -22,7 +22,7 @@ BUSY_FILE="$STATE_HOME/panes/${TMUX_PANE#%}.busy"
 NEEDS_FILE="$STATE_HOME/panes/${TMUX_PANE#%}.needs"
 
 # The reader ages the marker out, so write the time rather than just touching the
-# file: it must survive an interrupted turn, where no closing event ever fires.
+# file: a crash, or Esc without the Interrupt hook, sends no closing event.
 mark_busy() {
   mkdir -p "${BUSY_FILE%/*}" 2>/dev/null || return 0
   printf '%s' "$(date +%s)" > "$BUSY_FILE" 2>/dev/null || true
@@ -72,15 +72,15 @@ mark_handback() {
 }
 
 payload="$(cat 2>/dev/null || true)"
-# One jq call for all seven fields, joined on 0x1F not tab: `read` treats tab as
+# One jq call for all eight fields, joined on 0x1F not tab: `read` treats tab as
 # IFS whitespace and collapses empty fields regardless of how IFS is set, which
 # would misparse an absent .source. Garbage payload -> jq fails silently -> no-op.
 # `subagent` uses agent_id/subagent_id, never tool_use_id: it decides whether a
 # turn-ending event belongs to the lead, and a tool_use_id would answer that wrong.
-event="" agent="" source="" subagent="" ntype="" message="" session=""
-IFS=$'\x1f' read -r event agent source subagent ntype message session < <(
+event="" agent="" source="" subagent="" ntype="" message="" session="" prompt=""
+IFS=$'\x1f' read -r event agent source subagent ntype message session prompt < <(
   printf '%s' "$payload" | jq -r \
-    '[(.hook_event_name // ""), (.agent_id // .subagent_id // .tool_use_id // ""), (.source // ""), (.agent_id // .subagent_id // ""), (.notification_type // ""), ((.message // "") | gsub("[\n\u001f]"; " ")), ((.session_id // "") | if type == "string" and test("^[A-Za-z0-9_-]+$") then . else "" end)] | join("\u001f")' \
+    '[(.hook_event_name // ""), (.agent_id // .subagent_id // .tool_use_id // ""), (.source // ""), (.agent_id // .subagent_id // ""), (.notification_type // ""), ((.message // "") | gsub("[\n\u001f]"; " ")), ((.session_id // "", .prompt_id // "") | if type == "string" and test("^[A-Za-z0-9_-]+$") then . else "" end)] | join("\u001f")' \
     2>/dev/null || true
 )
 
@@ -98,11 +98,13 @@ fi
 observation_bin="${TMUX_AGENT_OBSERVATION_BIN:-${HOME:-}/.local/bin/tmux-agent-observation}"
 if [[ -x "$observation_bin" ]]; then
   "$observation_bin" observe --event "$event" --session "$session" \
-    --agent "$subagent" --notification "$hint" >/dev/null 2>&1 || true
+    --agent "$subagent" --notification "$hint" --prompt "$prompt" >/dev/null 2>&1 || true
 fi
 
 # The installed status helper owns pane-local completion evidence. Older installs
 # retain their existing lifecycle behavior until the helper is upgraded too.
+# Interrupt stays out: a message queued before Esc runs with no new UserPromptSubmit,
+# so clearing the turn record here would lose that turn's completion.
 if [[ -z "$subagent" ]] && [[ "$event" == SessionStart || "$event" == SessionEnd ||
     "$event" == UserPromptSubmit || "$event" == PostToolBatch || "$event" == Stop || "$event" == StopFailure ]]; then
   status_bin="${TMUX_LLM_STATUS_BIN:-${HOME:-}/.local/bin/tmux-llm-status}"
@@ -138,7 +140,7 @@ case "$event" in
   Notification)
     # Only prompts that park the turn count; idle_prompt fires for every finished session.
     case "$ntype" in
-      permission_prompt | elicitation_dialog)
+      permission_prompt | elicitation_dialog | elicitation_url_dialog)
         # Only a newly parked pane notifies, so a burst of prompts raises one alert.
         fresh=1; [[ -f "$NEEDS_FILE" ]] && fresh=0
         mkdir -p "${NEEDS_FILE%/*}" 2>/dev/null || exit 0
@@ -150,7 +152,7 @@ case "$event" in
         ;;
     esac
     ;;
-  Stop | StopFailure)
+  Stop | StopFailure | Interrupt)
     # Subagents share the lead's TMUX_PANE, so an agent_id here means someone
     # else's turn ended, not this pane's.
     [[ -n "$subagent" ]] || rm -f "$BUSY_FILE" 2>/dev/null || true
