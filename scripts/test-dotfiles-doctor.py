@@ -305,6 +305,11 @@ class DoctorTests(unittest.TestCase):
             self.relink('.codex/config.toml', source)
             self.assertIn('unsafe link', self.output(*read))
 
+    def test_probe_accepts_a_process_group_that_already_exited(self):
+        # macOS answers EPERM, not ESRCH, when only zombies remain in the group.
+        with patch.object(doctor.os, 'killpg', side_effect=PermissionError):
+            self.assertEqual(doctor.probe(['/bin/echo', 'done']), 'done\n')
+
     def test_probe_time_and_output_limits(self):
         sleeper = self.binary('sleeper', 'sleep 10')
         start = time.monotonic()

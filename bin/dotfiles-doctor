@@ -54,7 +54,8 @@ def probe(argv):
         # Also remove descendants that outlived their parent or closed stdout.
         try:
             os.killpg(proc.pid, signal.SIGKILL)
-        except ProcessLookupError:
+        except (ProcessLookupError, PermissionError):
+            # macOS answers EPERM when only zombies remain in the group.
             pass
         proc.wait()
         proc.stdout.close()
