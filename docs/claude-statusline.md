@@ -42,9 +42,7 @@ that needed it most: the hook matched only Playwright invocations, so canary
 vitest runs never updated it, and its `.env` fallback looked at the project root
 while canary's package lives a directory down. Prod canary runs therefore showed
 nothing at all, and a `⚠PROD` badge that stays silent teaches you to read
-silence as safe. `sf-org-resolve` and the lease system are unaffected - they
-never depended on this - and dropping the hook leaves them the single copy of
-the org-resolution logic.
+silence as safe.
 
 **No PR state.** A `PR #<n>` segment sat between branch and path, colored by
 open/draft/merged/closed. It cost a backgrounded `gh pr view` per render behind
@@ -72,7 +70,6 @@ the installed script by hand:
 ```
 
 The activity hooks are listed under [Status bar markers](agent-status.md#status-bar-markers).
-The [Salesforce lease hooks](salesforce-leases.md#salesforce-org-leases) are separate; the retired
-CRM-org tracker no longer feeds the status line.
+The retired CRM-org tracker no longer feeds the status line.
 Hooks added to a running session may need `/hooks` opened once, or a restart,
 before they take effect.

@@ -12,17 +12,11 @@ repository root unless a block names another location.
 ├── bin
 │   ├── codex-restore
 │   ├── crash-recover
-│   ├── sf-lease
-│   ├── sf-org-resolve
 │   ├── tmux-agent-resume
 │   ├── tmux-agent-wake
 │   └── tmux-session-to-end
 ├── claude
 │   ├── hooks
-│   │   ├── sf-lease-end.sh
-│   │   ├── sf-lease-guard.sh
-│   │   ├── sf-lease-post.sh
-│   │   ├── sf-lease-table.sh
 │   │   └── tmux-agent-depth.sh
 │   └── statusline.sh
 ├── codex
@@ -89,9 +83,6 @@ bash scripts/check-shell.sh --lint
 bash scripts/test-check-shell.sh
 bash scripts/test-install-macos.sh
 bash scripts/test-import-background-inbox.sh
-bash scripts/test-sf-lease-hooks.sh
-bash scripts/test-sf-lease-liveness.sh
-bash scripts/test-sf-lease-process.sh
 python3 scripts/test-tmux-agent-observation.py
 python3 scripts/test-tmux-observation-integration.py
 ```
@@ -101,5 +92,4 @@ Bash tools. ShellCheck must be installed for `--lint`. The installer suite uses
 a temporary fixture checkout and `DOTFILES_TARGET_HOME` to test copy/link,
 backups, restore, dry runs, and symlink handling without changing your home.
 That variable can also select a staging home for manual installer checks.
-Lease suites run on macOS in CI because they exercise BSD filesystem tools.
 See [dashboard verification](../dashboard/README.md) for Node and browser checks.
