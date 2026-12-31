@@ -71,7 +71,7 @@ test('validator independently rejects every cross-product outside four hook tupl
 
 test('future, expired, absent, malformed and unsupported observations use labelled heuristics', () => {
   for (const value of [undefined, {}, { state: 'active', at: NOW + 1 },
-    { state: 'active', at: NOW - HOOK_TTL_MS }, { state: 'complete', at: NOW },
+    { state: 'active', at: NOW - HOOK_TTL_MS }, { state: 'permission', at: NOW - HOOK_TTL_MS }, { state: 'complete', at: NOW },
     { state: '__proto__', at: NOW }, { state: 'active', at: NaN }]) {
     assert.equal(hookClassification(value, NOW), null);
     const data = buildSnapshot([record()], AT, { '%0': value });

@@ -6,6 +6,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import subprocess
 import tempfile
 import time
 import sys
@@ -61,6 +62,13 @@ class Observations(unittest.TestCase):
     def read(self, now=None):
         return obs.read(self.tmux, self.store, ['%0'], now=self.now if now is None else now)['%0']
 
+    def start_other_session(self):
+        # Only a SessionStart in another pane runs the store's retention pass.
+        self.now += 1000000
+        other = Tmux({**self.identity, 'id': '%1', 'token': ''})
+        with patch.dict(os.environ, TMUX_PANE='%1'):
+            obs.observe(other, self.store, 'SessionStart', 'other', now=self.now)
+
     def path(self, suffix='.json'):
         return Path(self.store) / (obs.record_key(self.identity) + suffix)
 
@@ -85,15 +93,75 @@ class Observations(unittest.TestCase):
         self.assertEqual(self.read()['state'], 'active')
         self.assertEqual(self.read()['agents'], 1)
 
-    def test_each_fact_expires_independently_and_exactly(self):
+    def test_active_expires_exactly_and_a_wait_does_not(self):
         self.fire('UserPromptSubmit')
         self.fire('SubagentStart', agent='a')
+        self.assertEqual(self.read(now=self.now + obs.TTL_NS - 1)['agents'], 1)
+        self.assertEqual(self.read(now=self.now + obs.TTL_NS)['state'], 'unknown')
         self.fire('Notification', agent='a', notification='permission_prompt')
-        parked = self.now
-        self.fire('PostToolBatch', at=parked + obs.TTL_NS - 10000000)
-        self.assertEqual(self.read(now=parked + obs.TTL_NS - 1)['state'], 'permission')
-        self.assertEqual(self.read(now=parked + obs.TTL_NS)['state'], 'active')
-        self.assertEqual(self.read(now=parked + 2 * obs.TTL_NS)['state'], 'unknown')
+        waiting = self.read(now=self.now + 10 * obs.TTL_NS)
+        self.assertEqual((waiting['state'], waiting['at'], waiting['agents']), ('permission', self.now, 0))
+
+    def test_every_kind_of_wait_outlives_the_ttl(self):
+        for event, notification, state in (('Notification', 'permission_prompt', 'permission'),
+                                           ('Notification', 'elicitation_dialog', 'question'),
+                                           ('Stop', 'closing_question', 'question')):
+            with self.subTest(notification):
+                self.fire('UserPromptSubmit')
+                self.fire(event, notification=notification)
+                self.assertEqual(self.read(now=self.now + obs.TTL_NS)['state'], state)
+
+    def test_only_its_own_agent_or_a_prompt_clears_an_old_wait(self):
+        self.fire('UserPromptSubmit')
+        self.fire('SubagentStart', agent='a')
+        self.fire('Notification', notification='permission_prompt')
+        self.now += obs.TTL_NS
+        self.fire('PostToolBatch', agent='a')
+        self.fire('SubagentStop', agent='a')
+        self.assertEqual(self.read()['state'], 'permission')
+        self.fire('PostToolBatch')
+        self.assertEqual(self.read()['state'], 'unknown')
+        self.fire('Notification', notification='permission_prompt')
+        self.now += obs.TTL_NS
+        self.fire('UserPromptSubmit')
+        self.assertEqual(self.read()['state'], 'active')
+
+    def test_another_session_start_keeps_a_live_panes_record(self):
+        self.fire('UserPromptSubmit')
+        self.fire('Notification', notification='permission_prompt')
+        self.now += obs.TTL_NS
+        self.start_other_session()
+        self.assertEqual(self.read()['state'], 'permission')
+
+    def test_an_idle_live_pane_can_still_report_a_wait_after_retention(self):
+        self.fire('UserPromptSubmit')
+        self.fire('Stop')
+        self.now += obs.TTL_NS
+        self.start_other_session()
+        self.fire('UserPromptSubmit')
+        self.fire('Notification', notification='permission_prompt')
+        self.assertEqual(self.read()['state'], 'permission')
+
+    def test_an_old_wait_ends_with_its_process(self):
+        agent = subprocess.Popen(['sleep', '60'])
+        try:
+            with patch.object(obs, 'producer', return_value=obs.generation(obs.process(agent.pid))):
+                self.fire('SessionStart')
+                self.fire('Notification', notification='permission_prompt')
+            self.now += obs.TTL_NS
+            self.assertEqual(self.read()['state'], 'permission')
+        finally:
+            agent.kill()
+            agent.wait()
+        self.assertEqual(obs.read(self.tmux, self.store, ['%0'], now=self.now), {})
+        self.start_other_session()
+        self.assertFalse(self.path().exists())
+
+    def test_retention_reclaims_a_closed_session_of_a_live_process(self):
+        self.fire('SessionEnd')
+        self.now += obs.TTL_NS
+        self.start_other_session()
+        self.assertFalse(self.path().exists())
 
     def test_heartbeat_cannot_reopen_expired_turn(self):
         self.fire('UserPromptSubmit')
@@ -265,7 +333,7 @@ class Observations(unittest.TestCase):
             os.close(lock)
             os.close(directory)
 
-    def test_total_store_capacity_reclaims_only_expired_records(self):
+    def test_total_store_capacity_reclaims_only_old_records_of_dead_processes(self):
         with patch.object(obs, 'MAX_RECORDS', 2):
             self.identity['id'] = '%1'
             with patch.dict(os.environ, TMUX_PANE='%1'):
@@ -276,9 +344,15 @@ class Observations(unittest.TestCase):
                     self.fire('SessionStart')
             self.assertEqual(len(list(Path(self.store).glob('*.json'))), 2)
             self.assertEqual(len(list(Path(self.store).glob('*.lock'))), 1)
-            self.now += obs.TTL_NS
             with patch.dict(os.environ, TMUX_PANE='%2'):
-                self.fire('SessionStart')
+                with patch.object(obs, 'alive', return_value=False):
+                    with self.assertRaisesRegex(ValueError, 'store capacity'):
+                        self.fire('SessionStart')
+                self.now += obs.TTL_NS
+                with self.assertRaisesRegex(ValueError, 'store capacity'):
+                    self.fire('SessionStart')
+                with patch.object(obs, 'alive', return_value=False):
+                    self.fire('SessionStart')
             self.assertEqual(len(list(Path(self.store).glob('*.json'))), 1)
             self.assertTrue(self.path().exists())
 

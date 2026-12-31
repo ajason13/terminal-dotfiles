@@ -59,11 +59,13 @@ this ephemeral observation store does not promise durability through a crash.
 
 The entire store is capped at 256 records (8 MiB of record payload), one lock
 and one bounded atomic-write temporary. SessionStart publications safely reclaim
-validated records whose latest event is at least 20 minutes old; readers never
-prune. A full store rejects new records until expired records can be reclaimed.
+validated records whose latest event is at least 20 minutes old and whose session
+is closed or whose process is gone; readers never prune. The record of a live
+session stays, because a waiting session sends no events and its later events
+need the record. A full store rejects new records until old ones can be reclaimed.
 Unexpected/unsafe entries fail closed without touching unrelated content. No
 background deletion timer is introduced; an inactive store may retain bounded
-expired records until another session starts. Each record is capped at 32,768
+reclaimable records until another session starts. Each record is capped at 32,768
 bytes and 64 facts. The tmux identity frame is
 capped at 65,536 bytes / 256 panes and each tmux request at two seconds. Private
 pane identifiers and random tokens are validated before use. A record filename
@@ -117,9 +119,13 @@ limits of hook-reported evidence, which is never labelled authoritative.
 | Other lead Stop/StopFailure | observed turn ended; not success; surviving child work/waits keep precedence |
 | SessionEnd | closed generation; later events cannot reopen it without SessionStart |
 
-All facts expire at age **20 minutes**, including waits and subagents. Each
-fact has its own event time: another agent's heartbeat cannot renew an orphan
-wait or child. Exactly 20 minutes is expired. Future event times, invalid records
+Active, subagent and turn-end facts expire at age **20 minutes**; exactly 20
+minutes is expired. Each fact has its own event time: another agent's heartbeat
+cannot renew an orphan child. A permission or question wait has no age limit,
+because a prompt can wait all night. It lasts until its own agent's next tool
+batch or stop, a new prompt, a session start or end, or the end of its process.
+Claude sends no event when you interrupt a prompt, so that wait stays until your
+next prompt in the pane. Future event times, invalid records
 and unverifiable identities are rejected. Heartbeats cannot reopen expired or
 ended turns. No new heartbeat service is introduced. Unknown/expired evidence
 falls back to labelled heuristics or unknown; absence/deletion never establishes
@@ -127,6 +133,9 @@ hook-derived idle or completion.
 
 For identical valid evidence both surfaces use the helper's decision:
 permission wait > input/question wait > active lead/child > observed turn ended.
+The exception is a wait that is 20 minutes old. tmux still shows it, but the
+version-3 export limits all hook evidence to 20 minutes, so the dashboard falls
+back to its labelled heuristic for that pane, even if other work is active.
 An expired explicit end is unknown, not a persistent idle claim. Legacy marker
 files are still written for old consumers during mixed upgrades, but the shared
 reader never reads them. Other providers retain their title/command fallback.
