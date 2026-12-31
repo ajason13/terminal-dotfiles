@@ -220,24 +220,13 @@ install_skill() {
   printf 'Installed skill %s\n' "$target"
 }
 
-# The hook SCRIPTS are installed; registering them is deliberately manual. A
-# PreToolUse hook can block or stall every Bash call in every live session,
-# including the one you would fix it from, so registering and arming are two
-# separate human steps - and settings.json is merged by hand because a
-# `jq '.[0] * .[1]'` merge REPLACES arrays, dropping whatever hooks are already
-# registered there.
+# Registering hooks is deliberately manual: they run in every live session, and a
+# `jq '.[0] * .[1]'` merge of settings.json REPLACES arrays, dropping other hooks.
 print_hooks_notice() {
   printf 'Claude Code hooks are installed but NOT registered. Add to ~/.claude/settings.json\n'
   printf '(merge by hand - do not overwrite an existing hooks entry):\n'
-  printf '  PreToolUse  (Bash) -> ~/.claude/hooks/sf-lease-guard.sh\n'
-  printf '  PostToolUse (Bash) -> ~/.claude/hooks/sf-lease-post.sh\n'
-  printf '  SessionEnd         -> ~/.claude/hooks/sf-lease-end.sh\n'
-  printf '  SessionStart       -> ~/.claude/hooks/sf-lease-table.sh\n'
-  printf 'They stay inert until you export SF_LEASE_ENABLE=1 - register them first,\n'
-  printf 'confirm sessions still behave, and arm them only after that (see README).\n'
-  printf '\n'
-  printf 'Separately, for tmux activity, subagent-depth, and blocked-prompt markers (unconditional,\n'
-  printf 'no env gate - they take effect as soon as they are registered):\n'
+  printf 'They drive the tmux activity, subagent-depth, and blocked-prompt markers, and\n'
+  printf 'take effect as soon as they are registered:\n'
   printf '  UserPromptSubmit   -> ~/.claude/hooks/tmux-agent-depth.sh\n'
   printf '  PostToolBatch      -> ~/.claude/hooks/tmux-agent-depth.sh\n'
   printf '  Stop               -> ~/.claude/hooks/tmux-agent-depth.sh\n'
@@ -249,9 +238,7 @@ print_hooks_notice() {
   printf '  Notification       -> ~/.claude/hooks/tmux-agent-depth.sh\n'
   printf '    matcher: permission_prompt|elicitation_dialog\n'
   printf 'Complete activity-hook registration recipe: README.md#registering-the-hooks\n'
-  printf 'SessionStart and SessionEnd are shared with the lease hooks above - add both\n'
-  printf 'commands under the same event key; append to existing arrays, preserving other\n'
-  printf 'hooks, and do not let one replace the other.\n'
+  printf 'Append to existing arrays under the same event key, preserving other hooks.\n'
   printf '\n'
 }
 
@@ -292,6 +279,17 @@ done < <(install_targets "$root_dir")
 
 # Its sibling backup is restored by uninstall --restore-latest, like other profiles.
 backup_path "$install_home/.codex/workflow-coordinator.config.toml"
+
+# Keep a retired file that still resolves: a registered hook that points at a missing file errors on every call.
+while IFS= read -r relative_target; do
+  target_path="$install_home/$relative_target"
+  if [[ -L "$target_path" && ! -e "$target_path" ]]; then
+    run rm -f "$target_path"
+    printf 'Removed retired link %s\n' "$target_path"
+  elif [[ -e "$target_path" ]]; then
+    printf 'Kept retired file %s - unregister its hook if you use one, then delete it\n' "$target_path"
+  fi
+done < <(retired_targets)
 
 if [[ "$mode" == "link" ]]; then
   fetch_backgrounds "$root_dir/wezterm/assets/backgrounds"

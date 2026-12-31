@@ -50,7 +50,7 @@ for mode in copy link; do
   for preview in false true; do
     target_home="$task_tmp/notice-$mode-$preview"
     mkdir -p "$target_home/.claude"
-    settings='{"hooks":{"SessionStart":[{"hooks":[]}]},"env":{"SF_LEASE_ENABLE":"0"}}'
+    settings='{"hooks":{"SessionStart":[{"hooks":[]}]},"env":{"EXAMPLE":"0"}}'
     printf '%s\n' "$settings" > "$target_home/.claude/settings.json"
     install_args=("--$mode" --skip-backgrounds)
     if [[ "$preview" == true ]]; then install_args+=(--dry-run); fi
@@ -62,11 +62,10 @@ for mode in copy link; do
       fi
     done
     for guidance in 'permission_prompt|elicitation_dialog' 'README.md#registering-the-hooks' \
-      'SF_LEASE_ENABLE=1' 'no env gate' 'SessionStart and SessionEnd' \
-      'append to existing arrays' 'do not let one replace the other'; do
+      'Append to existing arrays' 'preserving other hooks'; do
       grep -Fq "$guidance" <<< "$notice" || { printf 'FAIL: notice missing %s\n' "$guidance" >&2; exit 1; }
     done
-    check "$settings" "$(cat "$target_home/.claude/settings.json")" 'installation changed settings or lease opt-in'
+    check "$settings" "$(cat "$target_home/.claude/settings.json")" 'installation changed settings'
     rm "$target_home/.claude/settings.json"
     run_install "$target_home" "${install_args[@]}"
     test ! -e "$target_home/.claude/settings.json"
@@ -157,6 +156,23 @@ mv "$fixture/codex/skills/example" "$fixture/retired-example"
 run_uninstall "$target_home"
 test ! -e "$target_home/.codex/skills/example"
 test ! -L "$target_home/.codex/skills/example"
+
+# Install clears a retired target only when its link dangles; uninstall removes every form.
+target_home="$task_tmp/retired-targets"
+mkdir -p "$target_home/.local/bin" "$target_home/.claude/hooks"
+dangling="$target_home/.local/bin/sf-lease"
+copied="$target_home/.claude/hooks/sf-lease-guard.sh"
+ln -s "$fixture/bin/sf-lease" "$dangling"
+printf 'copied hook\n' > "$copied"
+run_install "$target_home" --link --dry-run
+test -L "$dangling"
+run_install "$target_home" --link
+test ! -L "$dangling"
+check 'copied hook' "$(cat "$copied")" 'install removed a retired hook that may still be registered'
+ln -s "$fixture/bin/sf-lease" "$dangling"
+run_uninstall "$target_home"
+test ! -L "$dangling"
+test ! -e "$copied"
 
 if [[ -e "$DOTFILES_FORBIDDEN_CALLS" ]]; then
   printf 'FAIL: installer invoked a package manager or agent/service CLI\n' >&2

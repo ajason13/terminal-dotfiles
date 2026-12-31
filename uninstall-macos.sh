@@ -132,6 +132,9 @@ legacy_targets=(
   "$install_home/.local/bin/session-objective"
   "$install_home/.claude/commands/objective.md"
 )
+while IFS= read -r relative_target; do
+  legacy_targets+=("$install_home/$relative_target")
+done < <(retired_targets)
 
 for target in "${targets[@]}" "${legacy_targets[@]}"; do
   remove_target "$target"
@@ -146,16 +149,15 @@ fi
 run rm -f "$install_home/.local/state/terminal-dotfiles/skills"
 printf '\nUninstall complete.\n'
 # Removing the scripts does not unregister them: a settings.json entry pointing at
-# a hook that no longer exists is a per-Bash-call error, so unregister first.
-printf 'If the sf-lease hooks were registered, remove their ~/.claude/settings.json\n'
-printf 'entries and unset SF_LEASE_ENABLE too - this script does not edit settings.json.\n'
-# Left in place on purpose: it may hold a live lease belonging to another running
-# session, and this script only removes what it installed. Named plainly because
-# it is the one place this feature wrote real org identities to disk.
+# a hook that no longer exists errors each time its event fires.
+printf 'If you registered any hook or the status line from this repo, remove its entry\n'
+printf 'from ~/.claude/settings.json - this script does not edit settings.json.\n'
+# Never deleted here: this script only removes what it installed. Named because
+# the retired lease feature wrote real org identities to it.
 if [[ -d "${SF_LEASE_HOME:-$install_home/.local/state/sf-leases}" ]]; then
   printf '\nThe lease store was NOT removed: %s\n' "${SF_LEASE_HOME:-$install_home/.local/state/sf-leases}"
-  printf 'It holds any still-live leases, and hook.log there records real org\n'
-  printf 'identities and Claude session ids. To delete both: rm -rf %s\n' \
+  printf 'Nothing uses it now. hook.log there records real org identities and\n'
+  printf 'Claude session ids. To delete it: rm -rf %s\n' \
     "${SF_LEASE_HOME:-$install_home/.local/state/sf-leases}"
 fi
 
