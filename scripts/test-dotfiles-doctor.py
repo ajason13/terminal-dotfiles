@@ -130,7 +130,7 @@ class DoctorTests(unittest.TestCase):
         lines = self.output(check.targets).splitlines()
         self.assertEqual(len(lines), len(self.rows))
         for line in lines:
-            self.assertRegex(line, r'^WARN .*another checkout of this repository')
+            self.assertRegex(line, r'^WARN .*links to the main checkout')
             self.assertNotIn('rerun installer', line)
         self.assertFalse(check.failed)
         (self.repo / 'bin/dotfiles-doctor').chmod(0o644)
@@ -145,13 +145,12 @@ class DoctorTests(unittest.TestCase):
         (forged / 'tmux').mkdir(parents=True)
         (forged / 'tmux/tmux.conf').write_text('unrelated')
         (forged / '.git').write_text(f'gitdir: {self.repo}/.git\n')
-        # Git keeps listing a deleted worktree until it is pruned.
-        replaced = self.root / 'replaced'
-        self.git(self.repo, 'worktree', 'add', '-q', '--detach', str(replaced))
-        (replaced / '.git').unlink()
+        # A second worktree is as temporary as this one.
+        sibling = self.root / 'sibling'
+        self.git(self.repo, 'worktree', 'add', '-q', '--detach', str(sibling))
         for source, message in ((clone / 'tmux/tmux.conf', 'wrong link'),
                                 (forged / 'tmux/tmux.conf', 'wrong link'),
-                                (replaced / 'tmux/tmux.conf', 'wrong link'),
+                                (sibling / 'tmux/tmux.conf', 'wrong link'),
                                 (self.repo / 'codex/AGENTS.md', 'wrong link'),
                                 (self.repo / 'tmux/absent', 'stale link')):
             with self.subTest(source=source.relative_to(self.root)):
@@ -161,6 +160,17 @@ class DoctorTests(unittest.TestCase):
                 self.assertTrue(line.startswith(f'FAIL .tmux.conf: {message}'), line)
                 self.assertIn('not a worktree', line)
                 self.assertTrue(check.failed)
+
+    def test_main_checkout_fails_live_links_into_a_worktree(self):
+        worktree = self.worktree()
+        self.relink('.tmux.conf', worktree / 'tmux/tmux.conf')
+        self.relink('.codex/config.toml', worktree / 'codex/config.toml')
+        output = self.output(self.check.targets)
+        for target in ('.tmux.conf', '.codex/config.toml'):
+            self.assertIn(f'FAIL {target}: wrong link; rerun installer --link from the main checkout', output)
+        self.assertNotIn('WARN', output)
+        with patch.object(doctor, 'settings', side_effect=AssertionError('unsafe settings read')):
+            self.assertIn('unsafe link', self.output(self.check.read_settings, '.codex/config.toml', doctor.tomllib.loads))
 
     def test_links_elsewhere_fail_without_git_proof(self):
         worktree = self.worktree()

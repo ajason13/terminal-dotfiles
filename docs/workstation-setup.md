@@ -126,10 +126,10 @@ directories are checked for type, executable access where required, and correct
 symlink destination. Copied contents and files inside managed directories are
 not compared; local customizations remain valid, and this is not a drift audit.
 
-From a Git worktree, links into another checkout that Git registers for the same
-repository report `WARN`, not `FAIL`. This is expected: do not reinstall from the
-worktree, because that points the live configuration at a temporary directory.
-Separate clones and all other destinations still report `FAIL`.
+From a Git worktree, links into the main checkout of the same repository report
+`WARN`, not `FAIL`. This is expected: do not reinstall from the worktree, because
+that points the live configuration at a temporary directory. Links into a worktree,
+a separate clone or any other destination report `FAIL`.
 
 Optional selections:
 
@@ -143,7 +143,7 @@ Optional selections:
 
 Settings reads are limited to regular files up to 64 KiB. Settings-file
 symlinks are rejected except the installer-managed Codex link to the selected
-checkout, or to another registered checkout of the same repository; arbitrary links cannot redirect inspection to another private file. Only the selected
+checkout, or to the main checkout when that is a worktree; arbitrary links cannot redirect inspection to another private file. Only the selected
 integration's global configuration is parsed; output contains fixed diagnostic
 messages and inventory-relative names, never setting values, raw command output,
 parser errors, tokens, prompts or org identities. Registrations must use the

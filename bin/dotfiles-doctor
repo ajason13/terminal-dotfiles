@@ -104,21 +104,20 @@ class Doctor:
         self.report('OK', name, 'available on PATH; version probe passed')
 
     @cached_property
-    def other_checkouts(self):
-        """Checkouts Git registers for this repository; empty without that proof."""
+    def main_checkout(self):
+        """The main checkout when this one is its registered worktree; None without that proof."""
         try:
             listing = probe(['git', '-C', str(self.repo), 'worktree', 'list', '--porcelain'])
-            roots = {Path(line.removeprefix('worktree ')).resolve()
-                     for line in listing.splitlines() if line.startswith('worktree ')}
+            # Git lists the main checkout first.
+            main, *worktrees = [Path(line.removeprefix('worktree ')).resolve()
+                                for line in listing.splitlines() if line.startswith('worktree ')]
         except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired):
-            return set()
-        # Git may have found an enclosing repository, and it lists deleted worktrees until pruned.
-        if self.repo not in roots:
-            return set()
-        return {root for root in roots - {self.repo} if (root / '.git').exists()}
+            return None
+        # Git may have found an enclosing repository instead of this one.
+        return main if self.repo in worktrees else None
 
-    def in_other_checkout(self, resolved, source):
-        return any(resolved == root / source for root in self.other_checkouts)
+    def in_main_checkout(self, resolved, source):
+        return self.main_checkout is not None and resolved == self.main_checkout / source
 
     def targets(self):
         try:
@@ -141,14 +140,14 @@ class Doctor:
             return
         for kind, source, target, mode in rows:
             expected, actual = self.repo / source, self.home / target
-            elsewhere = False
+            in_main = False
             try:
                 if actual.is_symlink():
                     if not actual.exists():
                         message = f'stale link; rerun installer --link {INSTALL_FROM}'
                     elif actual.resolve() != expected.resolve():
-                        elsewhere = self.in_other_checkout(actual.resolve(), source)
-                        message = None if elsewhere else f'wrong link; rerun installer --link {INSTALL_FROM}'
+                        in_main = self.in_main_checkout(actual.resolve(), source)
+                        message = None if in_main else f'wrong link; rerun installer --link {INSTALL_FROM}'
                     else:
                         message = None
                 elif not (actual.is_file() if kind == 'file' else actual.is_dir()):
@@ -159,8 +158,8 @@ class Doctor:
                     message = f'not executable; rerun installer {INSTALL_FROM}'
                 if message:
                     self.report('FAIL', target, message)
-                elif elsewhere:
-                    self.report('WARN', target, 'links to another checkout of this repository, not this one; expected only when run from a worktree')
+                elif in_main:
+                    self.report('WARN', target, 'links to the main checkout, not this worktree; expected when the doctor runs from a worktree')
                 else:
                     self.report('OK', target, 'managed target present (copy contents not compared)')
             except (OSError, RuntimeError):
@@ -175,7 +174,7 @@ class Doctor:
                 # The installer owns this one settings symlink. Do not allow
                 # arbitrary settings links to redirect reads to private stores.
                 if relative != '.codex/config.toml' or not (
-                        path == self.repo / source or self.in_other_checkout(path, source)):
+                        path == self.repo / source or self.in_main_checkout(path, source)):
                     raise ValueError('unsupported settings symlink')
             return settings(path, parser)
         except (OSError, ValueError, RecursionError, RuntimeError):
