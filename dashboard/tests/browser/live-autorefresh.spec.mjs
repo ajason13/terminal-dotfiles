@@ -87,13 +87,15 @@ test('a second live poll tick updates a persisting session in place without cras
   await page.route('**/live/snapshot', async (route) => {
     pollCount += 1;
     const first = pollCount === 1;
+    // One timestamp for both fields: activity even 1 ms after observedAt is rejected.
+    const observedAt = new Date().toISOString();
     await route.fulfill({
       status: 200,
       contentType: 'application/json',
       body: JSON.stringify({
         schemaVersion: 2,
         source: { kind: 'tmux_oneshot', collectorVersion: LIVE_CONSTANTS.COLLECTOR_VERSION },
-        observedAt: new Date().toISOString(),
+        observedAt,
         sessions: [{
           id: sentinelId,
           displayName: 'Live Mock Session',
@@ -101,7 +103,7 @@ test('a second live poll tick updates a persisting session in place without cras
           permissionState: 'unknown',
           confidence: 'medium',
           provenance: first ? 'tmux_title_spinner' : 'tmux_title_thinking',
-          activity: { kind: 'observed', at: new Date().toISOString() },
+          activity: { kind: 'observed', at: observedAt },
         }],
       }),
     });
