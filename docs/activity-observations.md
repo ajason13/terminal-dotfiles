@@ -113,7 +113,8 @@ limits of hook-reported evidence, which is never labelled authoritative.
 | SubagentStart/Stop | adds/removes a known turn's hashed child fact; cannot end lead |
 | Notification `permission_prompt` | explicit permission wait |
 | Notification `elicitation_dialog` | distinct input/question wait, no broader question detection claim |
-| Lead Stop/StopFailure | observed turn ended; not success; surviving child work/waits keep precedence |
+| Lead Stop, last paragraph ends in `?` | turn ended plus a question wait; the hook sends a flag, never the text |
+| Other lead Stop/StopFailure | observed turn ended; not success; surviving child work/waits keep precedence |
 | SessionEnd | closed generation; later events cannot reopen it without SessionStart |
 
 All facts expire at age **20 minutes**, including waits and subagents. Each
