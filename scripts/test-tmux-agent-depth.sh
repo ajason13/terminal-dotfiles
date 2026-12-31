@@ -304,6 +304,23 @@ check "a stop with no message is not a handback" "clear" "$(needs_state)"
 TMUX_LLM_HANDBACK=0 fire_stop_msg 'Ship it?'
 check "TMUX_LLM_HANDBACK=0 disables it" "clear" "$(needs_state)"
 
+# --- the shared helper learns that a question closed the turn, never its text ---
+HELPER_LOG="$test_home/helper.log"
+printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "%s"\n' "$HELPER_LOG" > "$fake_bin/record-helper"
+chmod +x "$fake_bin/record-helper"
+export TMUX_AGENT_OBSERVATION_BIN="$fake_bin/record-helper"
+helper_args() { cat "$HELPER_LOG"; : > "$HELPER_LOG"; }
+: > "$HELPER_LOG"
+fire_stop_msg 'Ship it?'
+check "a closing question reaches the helper as a flag only" \
+  "observe --event Stop --session  --agent  --notification closing_question" "$(helper_args)"
+TMUX_LLM_HANDBACK=0 fire_stop_msg 'Ship it?'
+check "TMUX_LLM_HANDBACK=0 sends no flag" \
+  "observe --event Stop --session  --agent  --notification " "$(helper_args)"
+fire_stop_msg 'Ship it?' sub1
+check "a subagent's question sends no flag" \
+  "observe --event Stop --session  --agent sub1 --notification " "$(helper_args)"
+
 if (( failures > 0 )); then
   printf 'test-tmux-agent-depth: %d failure(s)\n' "$failures" >&2
   exit 1

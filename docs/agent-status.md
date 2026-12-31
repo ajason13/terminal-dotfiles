@@ -23,7 +23,7 @@ acknowledgement remains separate and applies to current installs too.
 | `⠹N` | N subagents in flight |
 | `◆` | agent present; presence does not prove idle or successful completion |
 | `○` | Claude turn ended while unviewed; awaiting acknowledgement |
-| `!` | a permission or question prompt is waiting on you |
+| `!` | a permission or question prompt is waiting on you, or Claude's turn ended on a question (`TMUX_LLM_HANDBACK=0` turns that off) |
 
 `N` is suppressed at 1. Both working states come from `tmux-agent-depth.sh`,
 under `$TMUX_LLM_STATE_HOME/panes/` (default `~/.local/state/tmux-llm`, override

@@ -53,14 +53,16 @@ notify() {  # title body
 
 # A lead turn that ends on a question is parked on you as surely as a prompt is,
 # but it ends as a plain Stop. Only the last paragraph counts: replies end with a next step.
-mark_handback() {
-  local question
+closing_question() {
   [[ "${TMUX_LLM_HANDBACK:-1}" != 0 ]] || return 0
-  question="$(printf '%s' "$payload" | jq -r '
+  printf '%s' "$payload" | jq -r '
     (.last_assistant_message // "") | if type == "string" then . else "" end
     | [splits("\n\\s*\n")] | map(select(test("\\S"))) | (last // "")
     | gsub("\\s+"; " ") | sub("^[\\s*_`>]+"; "") | sub("[\\s*_`)]+$"; "")
-    | if test("\\?$") then .[0:200] else "" end' 2>/dev/null || true)"
+    | if test("\\?$") then .[0:200] else "" end' 2>/dev/null || true
+}
+
+mark_handback() {
   [[ -n "$question" ]] || return 0
   mkdir -p "${NEEDS_FILE%/*}" 2>/dev/null || return 0
   # Empty owner line marks it as the lead's, so the lead's next tool batch clears it.
@@ -82,12 +84,21 @@ IFS=$'\x1f' read -r event agent source subagent ntype message session < <(
     2>/dev/null || true
 )
 
+# Worked out before the shared helper runs: it needs to know that a question
+# closed the turn, in the same Stop event, but never what the question says.
+question="" hint="$ntype"
+if [[ "$event" == Stop ]]; then
+  hint=""
+  [[ -n "$subagent" ]] || question="$(closing_question)"
+  [[ -z "$question" ]] || hint=closing_question
+fi
+
 # Publish only normalized lifecycle fields to the shared observation store.
 # This helper validates ancestry/session/generation itself; no message text crosses.
 observation_bin="${TMUX_AGENT_OBSERVATION_BIN:-${HOME:-}/.local/bin/tmux-agent-observation}"
 if [[ -x "$observation_bin" ]]; then
   "$observation_bin" observe --event "$event" --session "$session" \
-    --agent "$subagent" --notification "$ntype" >/dev/null 2>&1 || true
+    --agent "$subagent" --notification "$hint" >/dev/null 2>&1 || true
 fi
 
 # The installed status helper owns pane-local completion evidence. Older installs

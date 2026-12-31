@@ -113,6 +113,26 @@ if(normalized.sessions[0].status!==expected) throw Error('dashboard parity');'''
             subprocess.check_call([str(STATUS), 'ack', pane], env=env)
             table = subprocess.check_output([str(STATUS), 'table'], env=env, text=True)
             assert 'ended' in table and '○ unseen' not in table, 'ack reveals observed end, not success'
+            # A lead turn that ends on a question waits on you until a reply or the lead's next tool batch.
+            fire('UserPromptSubmit')
+            fire('SubagentStart', agent_id='a')
+            fire('Stop', agent_id='a', last_assistant_message='DO NOT STORE THIS?')
+            parity('active')
+            fire('SubagentStop', agent_id='a', last_assistant_message='DO NOT STORE THIS?')
+            parity('active')
+            fire('Stop', last_assistant_message='Done.\n\nDO NOT STORE THIS?')
+            parity('question')
+            table = subprocess.check_output([str(STATUS), 'table'], env=env, text=True)
+            assert '? input' in table, 'table must agree with the status bar'
+            fire('UserPromptSubmit')
+            parity('active')
+            fire('Stop', last_assistant_message='DO NOT STORE THIS?')
+            parity('question')
+            fire('PostToolBatch')
+            parity('ended')
+            fire('UserPromptSubmit')
+            fire('Stop', last_assistant_message='Is this one? No.')
+            parity('ended')
             # Old generations and unbound legacy files cannot re-open work.
             fire('UserPromptSubmit', session_id='wrong-session')
             parity('ended')

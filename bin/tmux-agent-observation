@@ -387,6 +387,8 @@ def reduce_event(record, event, agent, ntype, now):
             facts.pop('lead', None)
             facts['end'] = fact('ended')
         facts.pop(wait, None)
+        if event == 'Stop' and not agent and ntype == 'closing_question':
+            facts[wait] = fact('question')
     if len(facts) > MAX_FACTS:
         raise ValueError('fact limit')
     record['facts'] = facts
