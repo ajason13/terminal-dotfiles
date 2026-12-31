@@ -183,15 +183,19 @@ class DoctorTests(unittest.TestCase):
         self.assertIn('FAIL .tmux.conf: wrong link', output)
         self.assertNotIn('WARN', output)
 
-    def test_cli_exit_code_from_worktree(self):
+    def test_exit_code_from_worktree(self):
         for name in ('cc', 'curl', 'tmux', 'nvim', 'tree-sitter', 'rg', 'jq', 'wezterm', 'code'):
             (self.fakebin / name).symlink_to('/bin/echo')
-        command = [sys.executable, str(ROOT / 'bin/dotfiles-doctor'), '--repo', str(self.worktree()), '--home', str(self.home)]
-        result = subprocess.run(command, capture_output=True, text=True, timeout=30)
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn('WARN .tmux.conf', result.stdout)
-        self.relink('.tmux.conf', self.root / 'absent')
-        self.assertEqual(subprocess.run(command, capture_output=True, timeout=30).returncode, 1)
+        # In process, so the fixture TIMEOUT applies and a loaded machine cannot fail a probe.
+        argv = ['dotfiles-doctor', '--repo', str(self.worktree()), '--home', str(self.home)]
+        codes = []
+        with patch.object(sys, 'argv', argv):
+            output = self.output(lambda: codes.append(doctor.main()))
+            self.assertEqual(codes, [0], output)
+            self.assertIn('WARN .tmux.conf', output)
+            self.relink('.tmux.conf', self.root / 'absent')
+            output = self.output(lambda: codes.append(doctor.main()))
+        self.assertEqual(codes, [0, 1], output)
 
     def test_tools_missing_old_supported_and_private_output(self):
         with patch('shutil.which', return_value=None):
@@ -274,6 +278,32 @@ class DoctorTests(unittest.TestCase):
         # The low-level open also rejects a link that appears after validation.
         with self.assertRaises(OSError):
             doctor.settings(path, json.loads)
+
+    def test_worktree_reads_only_the_verified_installed_codex_config(self):
+        source = self.repo / 'codex/config.toml'
+        source.write_text('model = "installed"')
+        worktree = self.worktree()
+        (worktree / 'codex/config.toml').write_text('model = "worktree"')
+        clone = self.root / 'clone'
+        self.git(self.root, 'clone', '-q', str(self.repo), str(clone))
+        check = doctor.Doctor(worktree, self.home)
+        read = (check.read_settings, '.codex/config.toml', doctor.tomllib.loads)
+        self.assertEqual(self.output(*read), '')
+        self.assertEqual(check.read_settings(*read[1:]), {'model': 'installed'})
+        private = self.root / 'private'
+        private.write_text('secret = "SECRET_TOKEN"')
+        with patch.object(doctor, 'settings', side_effect=AssertionError('unsafe settings read')):
+            for unsafe in (clone / 'codex/config.toml', self.repo / 'codex/AGENTS.md', private):
+                self.relink('.codex/config.toml', unsafe)
+                self.assertIn('unsafe link', self.output(*read))
+            # Only the Codex config may be a link, even to the verified file.
+            (self.home / '.claude/settings.json').symlink_to(source)
+            self.assertIn('unsafe link', self.output(check.read_settings, '.claude/settings.json', json.loads))
+            # A verified checkout must not forward the read through a link of its own.
+            source.unlink()
+            source.symlink_to(private)
+            self.relink('.codex/config.toml', source)
+            self.assertIn('unsafe link', self.output(*read))
 
     def test_probe_time_and_output_limits(self):
         sleeper = self.binary('sleeper', 'sleep 10')

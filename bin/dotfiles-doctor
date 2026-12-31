@@ -116,8 +116,7 @@ class Doctor:
             return set()
         return {root for root in roots - {self.repo} if (root / '.git').exists()}
 
-    def in_other_checkout(self, path, source):
-        resolved = path.resolve()
+    def in_other_checkout(self, resolved, source):
         return any(resolved == root / source for root in self.other_checkouts)
 
     def targets(self):
@@ -147,7 +146,7 @@ class Doctor:
                     if not actual.exists():
                         message = f'stale link; rerun installer --link {INSTALL_FROM}'
                     elif actual.resolve() != expected.resolve():
-                        elsewhere = self.in_other_checkout(actual, source)
+                        elsewhere = self.in_other_checkout(actual.resolve(), source)
                         message = None if elsewhere else f'wrong link; rerun installer --link {INSTALL_FROM}'
                     else:
                         message = None
@@ -170,12 +169,13 @@ class Doctor:
         try:
             path = self.home / relative
             if path.is_symlink():
-                expected = self.repo / 'codex/config.toml'
+                # Resolve once: the path that passes the check is the path that is read.
+                source, path = 'codex/config.toml', path.resolve()
                 # The installer owns this one settings symlink. Do not allow
                 # arbitrary settings links to redirect reads to private stores.
-                if relative != '.codex/config.toml' or path.resolve() != expected:
+                if relative != '.codex/config.toml' or not (
+                        path == self.repo / source or self.in_other_checkout(path, source)):
                     raise ValueError('unsupported settings symlink')
-                path = expected
             return settings(path, parser)
         except (OSError, ValueError, RecursionError, RuntimeError):
             self.report('FAIL', relative, 'missing, unreadable, malformed, unsafe link, nonregular, or over 64 KiB; review registration guide')
