@@ -57,8 +57,8 @@ require separate plugin setup.
   current session next to its name (each session counts only its own windows).
 - The Claude Code status line shows model, branch, context-window usage, and
   rate-limit usage. The path, session objectives, PR state, and the Salesforce
-  org indicator have all been removed - see Claude Code Status Line for what
-  each one cost.
+  org indicator have all been removed - see
+  [Claude Code status line](docs/claude-statusline.md) for what each one cost.
 - `Ctrl-a` is the tmux prefix.
 - `Ctrl-a \` splits horizontally and `Ctrl-a -` splits vertically.
 - `Ctrl-a h/j/k/l` moves between panes.
@@ -84,7 +84,8 @@ require separate plugin setup.
   in the current pane's directory), `Ctrl-a $` renames the current one.
 - The `Ctrl-a s` picker lists sessions in creation order. `tmux-session-to-end`
   rebuilds a session under a newer id to reorder that list without losing panes
-  or the processes in them - see tmux Session Order.
+  or the processes in them - see
+  [tmux session order](docs/agent-status.md#tmux-session-order).
 - `Ctrl-Shift-Space` opens selected text paths in a tmux Neovim split, PNG
   images in Preview, and web targets in the browser.
 - WezTerm backgrounds rotate every 15 minutes by default.
@@ -101,21 +102,9 @@ require separate plugin setup.
 
 See [Status bar markers](docs/agent-status.md#status-bar-markers).
 
-### Explain a pane's status
-
-See [Explain a pane's status](docs/agent-status.md#explain-a-panes-status).
-
 ### Registering the hooks
 
 See [Registering the hooks](docs/agent-status.md#registering-the-hooks).
-
-## tmux Session Order
-
-See [tmux Session Order](docs/agent-status.md#tmux-session-order).
-
-## Layout
-
-See [Layout](docs/repository-guide.md#layout).
 
 ## Requirements
 
@@ -154,23 +143,8 @@ Preview first:
 ./install-macos.sh --dry-run
 ```
 
-Copy mode installs files into:
-
-```text
-~/.wezterm.lua
-~/.config/wezterm
-~/.tmux.conf
-~/.local/bin/tmux-llm-status
-~/.codex/config.toml
-~/.codex/AGENTS.md
-~/.codex/agents
-~/.codex/{deep-researcher,lead-architect,builder}.config.toml
-~/.local/bin/codex-role
-~/.local/bin/codex-budget
-~/.local/bin/tmux-session-to-end
-~/.claude/statusline.sh
-~/.claude/hooks/tmux-agent-depth.sh
-```
+The preview lists every target path. Copy mode installs the WezTerm, tmux, Neovim,
+Codex and Claude Code files, plus the helper commands in `~/.local/bin`.
 
 Existing files are backed up before replacement when contents differ.
 Directory installs back up the complete prior directory, carry local-only files
@@ -189,24 +163,8 @@ Use link mode on a machine where you want this repo to be the live config:
 ./install-macos.sh --link
 ```
 
-This symlinks:
-
-```text
-~/.wezterm.lua -> wezterm/.wezterm.lua
-~/.config/wezterm -> wezterm
-~/.config/nvim -> nvim
-~/.tmux.conf -> tmux/tmux.conf
-~/.local/bin/tmux-llm-status -> tmux/tmux-llm-status
-~/.codex/config.toml -> codex/config.toml
-~/.codex/AGENTS.md -> codex/AGENTS.md
-~/.codex/agents -> codex/agents
-~/.codex/{deep-researcher,lead-architect,builder}.config.toml -> codex/profiles/*
-~/.local/bin/codex-role -> codex/bin/codex-role
-~/.local/bin/codex-budget -> codex/bin/codex-budget.mjs
-~/.local/bin/tmux-session-to-end -> bin/tmux-session-to-end
-~/.claude/statusline.sh -> claude/statusline.sh
-~/.claude/hooks/tmux-agent-depth.sh -> claude/hooks/tmux-agent-depth.sh
-```
+Preview the links first with `./install-macos.sh --link --dry-run`. Each target
+becomes a symlink into this checkout, so edits here change the live config.
 
 ## Codex SDLC
 
@@ -295,11 +253,7 @@ whenever a client attaches, so newly opened WezTerm windows pick up the latest
 config automatically; the session you're already in still needs `Ctrl-a r`. For
 a fully clean slate, quit all WezTerm windows (or run `tmux kill-server`).
 
-## Claude Code Status Line
-
-See [Claude Code Status Line](docs/claude-statusline.md#claude-code-status-line).
-
-### Claude Code settings (manual step)
+## Claude Code settings (manual step)
 
 See [Claude Code settings (manual step)](docs/claude-statusline.md#claude-code-settings-manual-step).
 
@@ -353,21 +307,9 @@ cp tmux/tmux.local.conf.example ~/.tmux.local.conf
 
 See [Recommended Tools](docs/optional-tools.md#recommended-tools).
 
-### Start here
-
-See [Start here](docs/optional-tools.md#start-here).
-
-### Add when you feel the need
-
-See [Add when you feel the need](docs/optional-tools.md#add-when-you-feel-the-need).
-
 ### tmux plugins (session persistence)
 
 See [tmux plugins (session persistence)](docs/optional-tools.md#tmux-plugins-session-persistence).
-
-### Reference
-
-See [Reference](docs/optional-tools.md#reference).
 
 ## Uninstall And Restore
 
@@ -394,25 +336,9 @@ Uninstall removes the hook and status-line scripts, but it does not edit
 from that file by hand, or they will point at scripts that are no longer there,
 which errors each time the hook fires.
 
-## Verification
-
-See [Verification](docs/repository-guide.md#verification).
-
 ## Backgrounds
 
 See [Backgrounds](docs/backgrounds.md#backgrounds).
-
-## Background Inbox
-
-See [Background Inbox](docs/backgrounds.md#background-inbox).
-
-## Asset Scaling
-
-See [Asset Scaling](docs/backgrounds.md#asset-scaling).
-
-## Notes
-
-See [Notes](docs/agent-status.md#notes).
 
 ## License
 

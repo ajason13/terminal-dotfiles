@@ -80,9 +80,9 @@ Completion/turn records use pane-local `@llm_unseen`, `@llm_turn`, and
 producers must descend from the current pane process and name the current server
 PID; unavailable process/server identity suppresses completion tracking. Delayed
 events from another session cannot clear current evidence. They disappear with the pane or
-server; respawning a pane rejects the prior process's evidence. No transcript,
-prompt, or response text is saved. Install the hook and status helper together;
-no dashboard snapshot/schema change or new notification channel is involved.
+server; respawning a pane rejects the prior process's evidence. These options hold
+IDs and timestamps, never message text. Install the hook and status helper
+together; no dashboard snapshot/schema change is involved.
 
 Codex task/project titles count as present; only a spinner or a structured
 `[Thinking]`/`[Working]` (and other active status) prefix counts as working.
@@ -91,8 +91,11 @@ A structured `[Action Required]` prefix counts as waiting; `[Ready]` and
 marker. Claude's permission/question and busy hooks retain precedence over titles.
 
 Codex panes get presence and the title-based working state, but never a depth
-number or a busy marker, because Codex fires neither `SubagentStart` nor these
-turn events. The title matchers stay in place for exactly that reason.
+number or a busy marker, because this repository does not handle Codex activity
+hooks yet. Codex [documents](https://learn.chatgpt.com/docs/hooks) turn, subagent,
+permission and interrupt events, but the only Codex hook registered here is the
+`SessionStart` capture for [Codex recovery](codex-restore.md). Until that changes,
+the title matchers are the only source for Codex state.
 
 `tmux-llm-status prune` drops state for panes tmux no longer reports, so a dead
 pane's leftovers cannot linger. If a marker still shows a spinner with no real
@@ -106,6 +109,22 @@ tmux server has its own publisher. `tmux-llm-status restart` replaces it;
 `stop` revokes ownership and lets it finish its current polling cycle. `start`
 and `stop` also kill a publisher left by the older PID-file launcher
 (`/tmp/tmux-llm-status-<uid>.pid`), which never yields on its own.
+
+### Where message text goes
+
+The hook keeps one piece of response text. When Claude's turn ends on a question,
+up to 200 characters of that question go to two places:
+
+- `<pane>.needs`, a local file under `$TMUX_LLM_STATE_HOME/panes/`. Claude's next
+  prompt, tool batch or `Stop` in that pane removes it. So does a session start or
+  end, or `prune` for a dead pane.
+- the desktop notification. `TMUX_LLM_NOTIFY=0` turns that off, but not the file.
+
+`TMUX_LLM_HANDBACK=0` turns off both. A permission or question prompt sends its
+notification message to the desktop only; its `.needs` file holds no message text.
+The shared observation store never receives message text. It records only that a
+question closed the turn. No transcript is copied, and `explain` prints no marker
+contents.
 
 ### Explain a pane's status
 
@@ -179,11 +198,14 @@ appending to any array that already exists:
 ```
 
 The first four are the busy marker, the next two are depth, the next two
-reset a pane, and `Notification` is the blocked `!`. Esc on a prompt fires no
-hook, so `!` stays until you next type in that pane. No event marks a prompt as
-approved, so an approved long-running tool keeps `!` until its batch finishes. Registering only some is fine - each state degrades to absent
-rather than wrong - but dropping `Stop` leaves every pane spinning until the
-TTL expires.
+reset a pane, and `Notification` is the blocked `!`. After Esc on a prompt, `!`
+stays until you next submit a prompt in that pane. Claude Code
+[documents](https://code.claude.com/docs/en/hooks#interrupt) an `Interrupt` event
+for this case (v2.1.335 or later), but the hook here does not handle it yet, so
+registering it has no effect. No event marks a prompt as approved, so an approved
+long-running tool keeps `!` until its batch finishes. Registering only some is
+fine - each state degrades to absent rather than wrong - but dropping `Stop`
+leaves every pane spinning until the TTL expires.
 
 ## tmux Session Order
 
@@ -209,9 +231,9 @@ holds until the next session is created, since new sessions also land last.
 
 ## Notes
 
-The LLM activity marker is driven primarily by pane titles: it recognizes the
-working spinner and idle state of both Claude Code and Codex, which animate and
-label their terminal titles. Foreground command names are only a fallback for
-other CLIs - Claude and Codex report an unstable process name (e.g. a version
-string), so they are detected by title, not command. CLIs that expose neither
-may only show a generic detected marker.
+Hooks drive the Claude activity markers. Claude's title is static, so it
+shows only that Claude is present, never whether it is working. Codex markers come from titles.
+
+Foreground command names are a fallback for other CLIs. Claude and Codex can
+report an unstable process name, such as a version string, so they are detected
+by title first. A CLI with no recognized title or command name gets no marker.

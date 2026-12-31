@@ -5,73 +5,21 @@ repository root unless a block names another location.
 
 ## Layout
 
-```text
-.
-├── LICENSE
-├── README.md
-├── bin
-│   ├── codex-restore
-│   ├── crash-recover
-│   ├── tmux-agent-resume
-│   ├── tmux-agent-wake
-│   └── tmux-session-to-end
-├── claude
-│   ├── hooks
-│   │   └── tmux-agent-depth.sh
-│   └── statusline.sh
-├── codex
-│   ├── AGENTS.md
-│   ├── agents
-│   ├── bin
-│   │   └── codex-role
-│   ├── config.toml
-│   └── profiles
-├── install-macos.sh
-├── nvim
-│   ├── init.lua
-│   ├── lazy-lock.json
-│   └── lua
-│       ├── config
-│       │   ├── keymaps.lua
-│       │   └── options.lua
-│       └── plugins
-│           ├── editing.lua
-│           ├── git.lua
-│           ├── oil.lua
-│           ├── telescope.lua
-│           ├── treesitter.lua
-│           ├── ui.lua
-│           └── which-key.lua
-├── scripts
-│   ├── check-background-assets.sh
-│   └── check-background-inbox.sh
-├── tmux
-│   ├── tmux.conf
-│   ├── tmux.local.conf.example
-│   └── tmux-llm-status
-├── uninstall-macos.sh
-└── wezterm
-    ├── .wezterm.lua
-    ├── wezterm.lua
-    ├── local.lua.example
-    ├── modules
-    │   ├── appearance.lua
-    │   ├── backgrounds.lua
-    │   ├── background_manifests
-    │   │   ├── anime.lua
-    │   │   ├── general.lua
-    │   │   └── vehicles.lua
-    │   ├── general.lua
-    │   ├── links.lua
-    │   └── macos.lua
-    └── assets
-        ├── backgrounds
-        │   ├── 000-general
-        │   ├── 100-vehicles
-        │   └── 200-anime
-        └── inbox
-            └── _sample
-```
+One line per top-level directory. Run `git ls-files <directory>` for its files.
+
+- `.github/` - the CI workflow.
+- `bin/` - helper commands for sessions, recovery and diagnostics.
+- `claude/` - the Claude Code status line and activity hook.
+- `codex/` - Codex config, global instructions, agents, profiles, skills and commands.
+- `dashboard/` - the optional [Night Pass dashboard](../dashboard/README.md) and its tests.
+- `docs/` - the guides that the README links to.
+- `nvim/` - the [Neovim configuration](../nvim/README.md).
+- `scripts/` - checks, test suites, background tools and the shared install inventory.
+- `tmux/` - the tmux configuration and the `tmux-llm-status` helper.
+- `wezterm/` - the WezTerm configuration, modules, background manifests and inbox.
+
+The root holds the macOS install and uninstall scripts, the `Brewfile`, the README
+and the license.
 
 ## Verification
 
