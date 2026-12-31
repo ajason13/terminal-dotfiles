@@ -6,9 +6,11 @@ repository root unless a block names another location.
 ## Shared hook observations
 
 Current installs include `tmux-agent-observation` (Python 3.9+), which binds
-Claude events to the live server/process/session generation and expires every
-fact after 20 minutes. Both tmux and the explicitly enabled dashboard use the
-same decisions; the table distinguishes questions (`? input`) and observed turn
+Claude events to the live server/process/session generation. Working and
+turn-end facts expire after 20 minutes. A permission or question wait does not
+expire: tmux keeps it while its Claude process is alive. Both tmux and the
+explicitly enabled dashboard use the same decisions, but the dashboard stops
+showing a wait after 20 minutes; the table distinguishes questions (`? input`) and observed turn
 ends (`ended`). Missing/invalid evidence uses title/presence heuristics; it does
 not re-enable legacy markers. See the [shared observation contract](activity-observations.md)
 for setup, identity, ordering, file safety and version-3 exports. The marker-file
