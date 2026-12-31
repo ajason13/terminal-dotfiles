@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Read-only workstation checks. Never execute hook or agent commands."""
 import argparse
+from functools import cached_property
 import json
 import os
 from pathlib import Path
@@ -19,6 +20,8 @@ import tomllib
 
 LIMIT = 64 * 1024
 TIMEOUT = 2
+# Installing from a temporary worktree would point the live configuration at it.
+INSTALL_FROM = 'from the main checkout, not a worktree'
 INTEGRATIONS = ('claude', 'codex', 'github', 'dashboard', 'checks')
 
 
@@ -51,7 +54,8 @@ def probe(argv):
         # Also remove descendants that outlived their parent or closed stdout.
         try:
             os.killpg(proc.pid, signal.SIGKILL)
-        except ProcessLookupError:
+        except (ProcessLookupError, PermissionError):
+            # macOS answers EPERM when only zombies remain in the group.
             pass
         proc.wait()
         proc.stdout.close()
@@ -99,6 +103,22 @@ class Doctor:
             return
         self.report('OK', name, 'available on PATH; version probe passed')
 
+    @cached_property
+    def main_checkout(self):
+        """The main checkout when this one is its registered worktree; None without that proof."""
+        try:
+            listing = probe(['git', '-C', str(self.repo), 'worktree', 'list', '--porcelain'])
+            # Git lists the main checkout first.
+            main, *worktrees = [Path(line.removeprefix('worktree ')).resolve()
+                                for line in listing.splitlines() if line.startswith('worktree ')]
+        except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired):
+            return None
+        # Git may have found an enclosing repository instead of this one.
+        return main if self.repo in worktrees else None
+
+    def in_main_checkout(self, resolved, source):
+        return self.main_checkout is not None and resolved == self.main_checkout / source
+
     def targets(self):
         try:
             inventory = probe(['/bin/bash', '-c',
@@ -120,37 +140,42 @@ class Doctor:
             return
         for kind, source, target, mode in rows:
             expected, actual = self.repo / source, self.home / target
+            in_main = False
             try:
                 if actual.is_symlink():
                     if not actual.exists():
-                        message = 'stale link; rerun installer --link from the intended checkout'
+                        message = f'stale link; rerun installer --link {INSTALL_FROM}'
                     elif actual.resolve() != expected.resolve():
-                        message = 'wrong link; rerun installer --link from the intended checkout'
+                        in_main = self.in_main_checkout(actual.resolve(), source)
+                        message = None if in_main else f'wrong link; rerun installer --link {INSTALL_FROM}'
                     else:
                         message = None
                 elif not (actual.is_file() if kind == 'file' else actual.is_dir()):
-                    message = 'missing or wrong type; rerun installer --copy or --link'
+                    message = f'missing or wrong type; rerun installer --copy or --link {INSTALL_FROM}'
                 else:
                     message = None
                 if message is None and int(mode, 8) & 0o111 and not os.access(actual, os.X_OK):
-                    message = 'not executable; rerun installer'
+                    message = f'not executable; rerun installer {INSTALL_FROM}'
                 if message:
                     self.report('FAIL', target, message)
+                elif in_main:
+                    self.report('WARN', target, 'links to the main checkout, not this worktree; expected when the doctor runs from a worktree')
                 else:
                     self.report('OK', target, 'managed target present (copy contents not compared)')
             except (OSError, RuntimeError):
-                self.report('FAIL', target, 'unreadable or cyclic link; repair target with installer')
+                self.report('FAIL', target, f'unreadable or cyclic link; repair target with installer {INSTALL_FROM}')
 
     def read_settings(self, relative, parser):
         try:
             path = self.home / relative
             if path.is_symlink():
-                expected = self.repo / 'codex/config.toml'
+                # Resolve once: the path that passes the check is the path that is read.
+                source, path = 'codex/config.toml', path.resolve()
                 # The installer owns this one settings symlink. Do not allow
                 # arbitrary settings links to redirect reads to private stores.
-                if relative != '.codex/config.toml' or path.resolve() != expected:
+                if relative != '.codex/config.toml' or not (
+                        path == self.repo / source or self.in_main_checkout(path, source)):
                     raise ValueError('unsupported settings symlink')
-                path = expected
             return settings(path, parser)
         except (OSError, ValueError, RecursionError, RuntimeError):
             self.report('FAIL', relative, 'missing, unreadable, malformed, unsafe link, nonregular, or over 64 KiB; review registration guide')
