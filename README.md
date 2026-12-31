@@ -164,7 +164,7 @@ Use link mode on a machine where you want this repo to be the live config:
 ```
 
 Preview the links first with `./install-macos.sh --link --dry-run`. Each target
-becomes a symlink into this checkout, so an edit here is live at once.
+becomes a symlink into this checkout, so edits here change the live config.
 
 ## Codex SDLC
 
