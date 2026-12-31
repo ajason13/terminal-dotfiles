@@ -54,10 +54,10 @@ class Observations(unittest.TestCase):
         self.env.stop()
         self.temp.cleanup()
 
-    def fire(self, event, session='session', agent='', notification='', at=None):
+    def fire(self, event, session='session', agent='', notification='', at=None, prompt='p1'):
         self.now += 1000000
         obs.observe(self.tmux, self.store, event, session, agent, notification,
-                    now=self.now if at is None else at)
+                    now=self.now if at is None else at, prompt=prompt)
 
     def read(self, now=None):
         return obs.read(self.tmux, self.store, ['%0'], now=self.now if now is None else now)['%0']
@@ -179,6 +179,81 @@ class Observations(unittest.TestCase):
         self.fire('PostToolBatch')
         self.assertEqual(self.read()['state'], 'ended')
         self.assertEqual(self.read(now=self.now + obs.TTL_NS)['state'], 'unknown')
+
+    def test_interrupt_ends_the_lead_turn_and_its_wait(self):
+        self.fire('UserPromptSubmit')
+        self.fire('Interrupt')
+        self.assertEqual(self.read()['state'], 'ended')
+        for notification in ('permission_prompt', 'elicitation_dialog', 'elicitation_url_dialog'):
+            with self.subTest(notification):
+                self.fire('UserPromptSubmit')
+                self.fire('Notification', notification=notification)
+                self.assertIn(self.read()['state'], {'permission', 'question'})
+                self.fire('Interrupt')
+                self.assertEqual(self.read()['state'], 'ended')
+        self.assertEqual(self.read(now=self.now + obs.TTL_NS)['state'], 'unknown')
+
+    def test_interrupt_keeps_background_subagents(self):
+        self.fire('UserPromptSubmit')
+        self.fire('SubagentStart', agent='a')
+        self.fire('Interrupt')
+        self.assertEqual((self.read()['state'], self.read()['agents']), ('active', 1))
+        self.fire('SubagentStop', agent='a')
+        self.assertEqual(self.read()['state'], 'ended')
+
+    def test_a_subagent_interrupt_cannot_clear_the_lead(self):
+        self.fire('UserPromptSubmit')
+        self.fire('Interrupt', agent='a')
+        self.assertEqual(self.read()['state'], 'active')
+        self.fire('Notification', notification='permission_prompt')
+        self.fire('Interrupt', agent='a')
+        self.assertEqual(self.read()['state'], 'permission')
+
+    def test_a_queued_turn_reopens_after_an_interrupt(self):
+        # A queued message runs after Esc without a new UserPromptSubmit.
+        self.fire('UserPromptSubmit')
+        self.fire('Interrupt')
+        self.fire('PostToolBatch', agent='a', prompt='p2')
+        self.assertEqual(self.read()['state'], 'ended')
+        self.fire('PostToolBatch', prompt='p2')
+        self.assertEqual(self.read()['state'], 'active')
+        self.fire('Stop', prompt='p2')
+        self.fire('PostToolBatch', prompt='p2')
+        self.assertEqual(self.read()['state'], 'ended')
+
+    def test_a_late_batch_of_the_interrupted_turn_cannot_reopen_it(self):
+        for prompt in ('p1', ''):
+            with self.subTest(prompt):
+                self.fire('UserPromptSubmit', prompt=prompt)
+                self.fire('Interrupt', prompt=prompt)
+                self.fire('PostToolBatch', prompt=prompt)
+                self.assertEqual(self.read()['state'], 'ended')
+        self.fire('UserPromptSubmit')
+        self.fire('Interrupt')
+        self.fire('PostToolBatch', prompt='')
+        self.assertEqual(self.read()['state'], 'ended')
+        self.fire('Interrupt', prompt='')
+        self.fire('PostToolBatch', prompt='p2')
+        self.assertEqual(self.read()['state'], 'ended')
+
+    def test_only_a_fresh_interrupt_reopens_never_a_stop_or_expiry(self):
+        for ending in ('Stop', 'StopFailure'):
+            with self.subTest(ending):
+                self.fire('UserPromptSubmit')
+                self.fire('Interrupt')
+                self.fire(ending)
+                self.fire('PostToolBatch', prompt='p2')
+                self.assertEqual(self.read()['state'], 'ended')
+        self.fire('UserPromptSubmit')
+        self.fire('Interrupt')
+        self.now += obs.TTL_NS
+        self.fire('PostToolBatch', prompt='p2')
+        self.assertEqual(self.read()['state'], 'unknown')
+
+    def test_the_store_never_holds_a_raw_prompt_id(self):
+        self.fire('UserPromptSubmit', prompt='raw-prompt-id')
+        self.fire('Interrupt', prompt='raw-prompt-id')
+        self.assertNotIn('raw-prompt-id', self.path().read_text())
 
     def test_only_a_lead_stop_records_a_closing_question(self):
         self.fire('UserPromptSubmit')
