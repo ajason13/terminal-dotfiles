@@ -65,7 +65,7 @@ from the core Brewfile; install only what you use.
 | --- | --- |
 | Claude activity/status hooks | Claude Code installed and signed in separately; core `jq` is required. Manually [register the hooks](../README.md#registering-the-hooks) and [status line](../README.md#claude-code-settings-manual-step). |
 | Codex helpers | Codex CLI installed and signed in separately. `codex-budget` requires Node 22+ (`brew install node`, or an existing Node version manager); check `node --version`. See [budget usage](codex-budget.md) and [opt-in session recovery](codex-restore.md). |
-| GitHub SDLC delivery | GitHub CLI (`brew install gh`), separately authenticated with the repository access you need. CLI installation does not establish model availability, account access or allowance. |
+| GitHub SDLC delivery | GitHub CLI (`brew install gh`), separately authenticated with the repository access you need. CLI installation does not establish model availability, account access or allowance. For a second account, see [account profiles](github-profiles.md). |
 | Neovim Git UI shortcut | `brew install lazygit` for `<leader>gg`; other editing features do not require it. |
 | Dashboard preview/browser tests | Node 22+ with npm and Python 3 (`brew install node python` if absent). Run the locked npm install and Chromium setup from the [dashboard guide](../dashboard/README.md#verify); Python runs its local preview server. |
 | Repository shell/Lua checks | `brew install shellcheck lua`; Bash syntax checks use macOS Bash. CI uses Lua 5.4; the harness also accepts `lua` or LuaJIT. Neovim verification also uses the core editor, Git, tree-sitter CLI and C compiler, plus network access. |

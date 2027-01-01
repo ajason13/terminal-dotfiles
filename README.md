@@ -26,6 +26,7 @@ Homebrew dependency guide below are for Macs.
 | Optional dashboard, fixtures and live opt-in | [Night Pass](dashboard/README.md) |
 | Wallpaper rotation, inbox and publishing | [Backgrounds](docs/backgrounds.md) |
 | Issue delivery and usage | [Codex workflow](docs/codex-workflow.md), [budget runner](docs/codex-budget.md) |
+| Optional second GitHub account | [GitHub account profiles](docs/github-profiles.md) |
 | Repository layout and contributor checks | [Repository guide](docs/repository-guide.md) |
 | Editor setup and review keys | [Neovim](nvim/README.md) |
 

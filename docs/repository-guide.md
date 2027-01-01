@@ -8,7 +8,7 @@ repository root unless a block names another location.
 One line per top-level directory. Run `git ls-files <directory>` for its files.
 
 - `.github/` - the CI workflow.
-- `bin/` - helper commands for sessions, recovery and diagnostics.
+- `bin/` - helper commands for sessions, recovery, GitHub accounts and diagnostics.
 - `claude/` - the Claude Code status line and activity hook.
 - `codex/` - Codex config, global instructions, agents, profiles, skills and commands.
 - `dashboard/` - the optional [Night Pass dashboard](../dashboard/README.md) and its tests.

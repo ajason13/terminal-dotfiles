@@ -18,6 +18,7 @@ file|bin/tmux-agent-observation|.local/bin/tmux-agent-observation|0755
 file|bin/dotfiles-doctor|.local/bin/dotfiles-doctor|0755
 file|bin/crash-recover|.local/bin/crash-recover|0755
 file|bin/codex-restore|.local/bin/codex-restore|0755
+file|bin/github-profile|.local/bin/github-profile|0755
 file|bin/tmux-agent-resume|.local/bin/tmux-agent-resume|0755
 file|bin/tmux-agent-wake|.local/bin/tmux-agent-wake|0755
 file|bin/tmux-session-to-end|.local/bin/tmux-session-to-end|0755

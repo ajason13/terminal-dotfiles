@@ -96,6 +96,7 @@ for mode in copy link; do
   run_install "$target_home" "--$mode"
   check managed "$(cat "$target_home/.config/nvim/managed.txt")" 'nvim not installed'
   test -x "$target_home/.local/bin/dotfiles-doctor"
+  test -x "$target_home/.local/bin/github-profile"
   test ! -e "$target_home/.codex/agents/workflow-coordinator.toml"
   test ! -e "$target_home/.codex/workflow-coordinator.config.toml"
   for manifest in general vehicles anime; do
@@ -123,6 +124,7 @@ for mode in copy link; do
   test -f "$target_home/.codex/skills/unrelated/SKILL.md"
   test ! -e "$target_home/.codex/example.config.toml"
   test ! -e "$target_home/.local/bin/dotfiles-doctor"
+  test ! -e "$target_home/.local/bin/github-profile"
 done
 # Copying over an existing nested symlink must never overwrite its referent.
 target_home="$task_tmp/symlink"

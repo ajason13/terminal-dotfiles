@@ -11,6 +11,7 @@ suite|test-nvim.sh|nvim tree-sitter git curl tar cc/gcc/clang|nvim/*.lua nvim/la
 suite|test-test-nvim.sh|nvim|scripts/test-nvim.sh nvim/lazy-lock.json
 suite|test-install-macos.sh||install-macos.sh uninstall-macos.sh scripts/install-targets.sh wezterm/modules/background_manifests/*
 suite|test-codex-restore.sh|jq python3|bin/codex-restore codex/config.toml install-macos.sh uninstall-macos.sh scripts/install-targets.sh
+suite|test-github-profile.sh|git|bin/github-profile
 suite|test-dotfiles-doctor.py||bin/dotfiles-doctor scripts/install-targets.sh
 suite|test-crash-recover.py||bin/crash-recover
 suite|test-tmux-agent-observation.py||bin/tmux-agent-observation
@@ -31,6 +32,6 @@ suite|test-backgrounds-lua.sh|lua5.4/lua5.3/lua/luajit|wezterm/modules/backgroun
 suite|test-links-lua.sh|lua5.4/lua5.3/lua/luajit|wezterm/modules/links.lua wezterm/modules/links_test.lua wezterm/modules/general.lua wezterm/modules/platform_test.lua wezterm/.wezterm.lua
 suite|test-check-shell.sh||scripts/check-shell.sh
 suite|test-verify.sh|git|scripts/verify.sh scripts/verify-suites.txt
-check|check-shell.sh||*.sh bin/codex-restore bin/tmux-agent-resume bin/tmux-agent-wake bin/tmux-session-to-end codex/bin/codex-role tmux/tmux-llm-status
-check|check-shell.sh --lint|shellcheck|*.sh bin/codex-restore bin/tmux-agent-resume bin/tmux-agent-wake bin/tmux-session-to-end codex/bin/codex-role tmux/tmux-llm-status
+check|check-shell.sh||*.sh bin/codex-restore bin/github-profile bin/tmux-agent-resume bin/tmux-agent-wake bin/tmux-session-to-end codex/bin/codex-role tmux/tmux-llm-status
+check|check-shell.sh --lint|shellcheck|*.sh bin/codex-restore bin/github-profile bin/tmux-agent-resume bin/tmux-agent-wake bin/tmux-session-to-end codex/bin/codex-role tmux/tmux-llm-status
 check|check-manifest-paths.sh||wezterm/modules/background_manifests/*
