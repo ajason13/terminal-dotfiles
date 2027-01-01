@@ -251,7 +251,7 @@ reset_state
 
 # --- bind and unbind -------------------------------------------------------
 bind_tests() {
-# shellcheck disable=SC2329  # called through try and unchanged
+# shellcheck disable=SC2317,SC2329  # called through try and unchanged
 bind() { "$profile" bind personal --apply "$@"; }
 bound_repo() { new_repo "$1"; try 0 bind; }
 

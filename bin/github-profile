@@ -79,7 +79,8 @@ check_stored_login() {
   active_user="$(gh config get user -h "$host" 2>/dev/null)" || active_user=
   [[ "$active_user" == "$user" ]] || fail "$alias: the gh directory is not signed in as the profile user"
   # Only a lookup with --user has no fallback to the keychain entry that all gh directories share.
-  own_token="$(stored_token --user "$user")" && [[ -n "$own_token" ]] ||
+  own_token="$(stored_token --user "$user")" || own_token=
+  [[ -n "$own_token" ]] ||
     fail "$alias: no stored login for the profile user (or gh is too old); sign in again"
   active_token="$(stored_token)" || active_token=
   [[ "$active_token" == "$own_token" ]] || fail "$alias: gh would use a token that is not the profile user's"
@@ -238,7 +239,8 @@ cmd_credential() { # alias, operation. Git runs this; a nonzero exit becomes qui
   # An editor started from the Dock has a short PATH.
   PATH="$PATH:/opt/homebrew/bin:/usr/local/bin:/home/linuxbrew/.linuxbrew/bin"
   clean_environment quiet
-  token="$(gh auth token --hostname "$host" --user "$user" 2>/dev/null)" && [[ -n "$token" ]] ||
+  token="$(gh auth token --hostname "$host" --user "$user" 2>/dev/null)" || token=
+  [[ -n "$token" ]] ||
     fail "$alias: no stored login for the profile user; sign in again"
   printf 'username=%s\npassword=%s\n' "$user" "$token"
 }
