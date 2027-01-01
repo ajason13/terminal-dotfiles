@@ -23,6 +23,8 @@ TTL_NS = 1200 * 1_000_000_000
 MAX_BYTES = 32768
 MAX_FACTS = 64
 MAX_RECORDS = 256
+# Seconds. The hook's 5 s timeout also covers identity lookup and tmux-llm-status.
+LOCK_WAIT = 2
 FORMAT = '#{pid}|#{start_time}|#{pane_id}|#{pane_pid}|#{pane_dead}|#{@llm_observation}'
 TOKEN = re.compile(r'^[a-f0-9]{32}$')
 OPAQUE = re.compile(r'^[A-Za-z0-9_-]{1,256}$')
@@ -210,6 +212,27 @@ def safe_open(directory, name, flags):
         os.close(fd)
         raise ValueError('unsafe file')
     return fd
+
+
+def lock_store(directory):
+    """Wait a limited time for the writer lock, then fail: a hook must never hang."""
+    deadline = time.monotonic() + LOCK_WAIT
+    lock = None
+    try:
+        while True:
+            try:
+                if lock is None:
+                    lock = safe_open(directory, 'store.lock', os.O_RDWR | os.O_CREAT)
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return lock
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    raise
+            time.sleep(.01)
+    except BaseException:
+        if lock is not None:
+            os.close(lock)
+        raise
 
 
 def no_duplicates(pairs):
@@ -440,10 +463,8 @@ def observe(tmux, store, event, session, agent='', ntype='', now=None, prompt=''
     directory = safe_dir(store, create=True)
     try:
         key = record_key(identity)
-        lock = safe_open(directory, 'store.lock', os.O_RDWR | os.O_CREAT)
+        lock = lock_store(directory)
         try:
-            # Never let a hook hang behind another writer. Missing event => fallback.
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             record = load(directory, key)
             if record is not None and not valid(record):
                 return  # do not adopt or repair an unsafe/malformed observation

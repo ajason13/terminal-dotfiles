@@ -51,11 +51,12 @@ components are opened relative to directory descriptors without following
 symlinks; they must be root/current-user owned and not group/other writable
 except sticky directories. Records/locks must be regular, single-link,
 current-user-owned mode `0600` files. Readers are read-only and never create the
-store, lock, prune or repair it. Writers use one store-wide nonblocking advisory
-lock, an exclusive random temporary file and atomic rename within the open
-directory. Readers cannot follow a substituted symlink to another file.
-No unrelated state directories are scanned. Atomicity prevents partial reads;
-this ephemeral observation store does not promise durability through a crash.
+store, lock, prune or repair it. Writers use one store-wide advisory lock with a
+[limited wait](#events-ordering-and-freshness), an exclusive random temporary
+file and atomic rename within the open directory. Readers cannot follow a
+substituted symlink to another file. No unrelated state directories are scanned.
+Atomicity prevents partial reads; this ephemeral observation store does not
+promise durability through a crash.
 
 The entire store is capped at 256 records (8 MiB of record payload), one lock
 and one bounded atomic-write temporary. SessionStart publications safely reclaim
@@ -102,10 +103,19 @@ isolation boundary against malicious code running as that user.
 The ordering token is captured when the helper invocation begins, before
 identity lookup or lock acquisition. An older/equal invocation cannot overwrite
 a newer record. This orders received hook invocations, not unobservable upstream
-actions: upstream delivery delays cannot be reconstructed. Contending writers
-fail closed rather than blocking hooks or overwriting a concurrent update;
-an observation can be missed. Missing/delayed hooks and silent long turns remain
-limits of hook-reported evidence, which is never labelled authoritative.
+actions: upstream delivery delays cannot be reconstructed.
+
+Every event waits up to **2 seconds** for the writer lock, because a lost event
+leaves a wrong marker, and a lost SessionStart leaves the pane untracked until
+its session restarts. A free lock costs no wait. A hook that reaches the limit
+writes nothing, prints nothing and exits 0, so an observation can still be missed.
+The limit must fit in the 5 second hook timeout together with the identity
+lookup, the write and `tmux-llm-status`. On a loaded Mac the slowest of each
+added up to 2.5 seconds, and the longest wait for eight sessions that started
+together was 0.6 seconds.
+
+Missing/delayed hooks and silent long turns remain limits of hook-reported
+evidence, which is never labelled authoritative.
 
 | Event | Observation |
 | --- | --- |

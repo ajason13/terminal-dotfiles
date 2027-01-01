@@ -1,14 +1,18 @@
 #!/usr/bin/env python3
 """Synthetic store/lifecycle tests; never inspect the operator's tmux or state."""
+import contextlib
 import copy
+import fcntl
 import importlib.machinery
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
 import subprocess
 import tempfile
 import time
+import types
 import sys
 sys.dont_write_bytecode = True
 import unittest
@@ -395,18 +399,78 @@ class Observations(unittest.TestCase):
         finally:
             os.close(directory)
 
-    def test_lock_contention_does_not_overwrite(self):
-        import fcntl
+    @contextlib.contextmanager
+    def held_lock(self):
         directory = obs.safe_dir(self.store)
         lock = obs.safe_open(directory, 'store.lock', os.O_RDWR)
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            with self.assertRaises(BlockingIOError):
-                self.fire('UserPromptSubmit')
-            self.assertEqual(self.read()['state'], 'unknown')
+            yield directory
         finally:
+            fcntl.flock(lock, fcntl.LOCK_UN)  # forked hooks inherit this descriptor
             os.close(lock)
             os.close(directory)
+
+    def fork_waiting_hook(self, pane, event, at):
+        """Run one hook in a child; return once it has found the lock held."""
+        reached, signal = os.pipe()
+        pid = os.fork()
+        if pid:
+            os.close(signal)
+            with os.fdopen(reached, 'rb') as stream:
+                self.assertEqual(stream.read(1), b'x', 'hook never tried the lock')
+            return pid
+        status = 1
+        try:
+            flock = fcntl.flock
+
+            def signalling(*args):
+                try:
+                    flock(*args)
+                finally:
+                    os.write(signal, b'x')
+            obs.fcntl = types.SimpleNamespace(flock=signalling, LOCK_EX=fcntl.LOCK_EX, LOCK_NB=fcntl.LOCK_NB)
+            obs.LOCK_WAIT = 60  # the parent releases the lock; a slow machine must not decide the result
+            os.environ['TMUX_PANE'] = pane
+            obs.observe(Tmux({**self.identity, 'id': pane}), self.store, event, 'session', now=at)
+            status = 0
+        except BlockingIOError:
+            status = 2
+        finally:
+            os._exit(status)
+
+    def test_sessions_that_start_together_all_get_a_record(self):
+        panes = [f'%{index}' for index in range(1, 9)]
+        with self.held_lock():
+            hooks = [self.fork_waiting_hook(pane, 'SessionStart', self.now + 1) for pane in panes]
+        self.assertEqual([os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]) for pid in hooks], [0] * 8)
+        for pane in panes:
+            record = Path(self.store) / (obs.record_key({**self.identity, 'id': pane}) + '.json')
+            self.assertTrue(record.exists(), pane)
+
+    def test_a_writer_that_waited_cannot_overwrite_a_newer_record(self):
+        self.fire('UserPromptSubmit')
+        with self.held_lock() as directory:
+            hook = self.fork_waiting_hook('%0', 'Stop', self.now + 1)
+            key = obs.record_key(self.identity)
+            newer = obs.reduce_event(obs.load(directory, key), 'UserPromptSubmit', '', '', self.now + 2)
+            obs.save(directory, key, newer)
+        self.assertEqual(os.waitstatus_to_exitcode(os.waitpid(hook, 0)[1]), 0)
+        self.assertEqual(json.loads(self.path().read_text()), newer)
+
+    def test_a_hook_that_reaches_the_wait_limit_is_silent_and_writes_nothing(self):
+        before = self.path().read_bytes()
+        arguments = ['observe', '--socket', '/synthetic', '--store', self.store,
+                     '--event', 'UserPromptSubmit', '--session', 'session']
+        output = io.StringIO()
+        with self.held_lock(), patch.object(obs, 'LOCK_WAIT', .05):
+            with self.assertRaises(BlockingIOError):
+                self.fire('UserPromptSubmit')
+            with patch.object(sys, 'argv', ['helper', *arguments]), patch.object(obs, 'Tmux', lambda _: self.tmux), \
+                    contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
+                self.assertIsNone(obs.main())
+        self.assertEqual(output.getvalue(), '')
+        self.assertEqual(self.path().read_bytes(), before)
 
     def test_total_store_capacity_reclaims_only_old_records_of_dead_processes(self):
         with patch.object(obs, 'MAX_RECORDS', 2):
