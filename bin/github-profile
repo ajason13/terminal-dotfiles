@@ -116,6 +116,7 @@ url_host() { # url
 on_profile_host() { # url
   local name found
   found="$(url_host "$1")"
+  [[ "$found" != ssh.github.com ]] || found=github.com
   for name in "${hosts[@]}"; do [[ "$found" != "$name" ]] || return 0; done
   return 1
 }
@@ -124,10 +125,14 @@ refuse_rule() { # rule, config origin
   fail "$1 is set in ${2#file:}; Git would not use the profile for ${host}"
 }
 
+# Git accepts a URL in these keys, not only the name of a remote.
+remote_choice='branch\..*\.(push)?remote|remote\.pushdefault'
+
 # Messages name the rule and its file only. A key such as url.<base>.insteadOf can hold a token.
 check_rules() { # directory
-  local status=0 origin entry key value name pattern
-  local keys='^(url\..*\.(push)?insteadof|http\.(.*\.)?extraheader|remote\..*\.(push)?url)$'
+  local status=0 origin entry key value name pattern file
+  local -x LC_ALL=C # in a UTF-8 locale, an invalid byte in a key hides it from the pattern
+  local keys="^(url\..*\.(push)?insteadof|http\.(.*\.)?extraheader|remote\..*\.(push)?url|$remote_choice)\$"
   git -C "$1" config --get-regexp "$keys" >/dev/null 2>&1 || status=$?
   (( status <= 1 )) || fail "cannot read the Git config for $1"
   while IFS= read -r -d '' origin && IFS= read -r -d '' entry; do
@@ -136,7 +141,7 @@ check_rules() { # directory
     [[ "$entry" != *$'\n'* ]] || value="$(lower "${entry#*$'\n'}")"
     case "$key" in
       http.*) refuse_rule 'an http extraHeader' "$origin" ;;
-      remote.*)
+      remote.* | branch.*)
         if [[ "$value" =~ ^https?://[^/@]*:[^/]*@ ]] && on_profile_host "$value"; then
           refuse_rule 'a remote URL with a password' "$origin"
         fi ;;
@@ -150,13 +155,14 @@ check_rules() { # directory
     esac
   done < <(git -C "$1" config -z --show-origin --get-regexp "$keys" 2>/dev/null)
 
-  if [[ -r "$HOME/.netrc" ]]; then
-    pattern=default
-    for name in "${hosts[@]}"; do pattern+="|${name//./\\.}"; done
-    if grep -Eiq "(^|[[:space:]\"])($pattern)([[:space:]\"]|\$)" "$HOME/.netrc"; then
-      refuse_rule 'a login for the host or a default login' "$HOME/.netrc"
-    fi
-  fi
+  pattern=default
+  for name in "${hosts[@]}"; do pattern+="|${name//./\\.}"; done
+  # curl 8.16 and newer reads the file in NETRC first.
+  for file in "${NETRC:-}" "$HOME/.netrc"; do
+    [[ -r "$file" ]] || continue
+    ! grep -Eiq "(^|[[:space:]\"])($pattern)([[:space:]\"]|\$)" "$file" ||
+      refuse_rule 'a login for the host or a default login' "$file"
+  done
 }
 
 # --- check, run, credential -------------------------------------------------
@@ -206,7 +212,7 @@ cmd_run() {
     count=$((count + 1))
   done
   export GIT_CONFIG_COUNT="$count" GITHUB_PROFILE="$alias"
-  exec "$@"
+  exec -- "$@"
 }
 
 cmd_credential() { # alias, operation. Git runs this; a nonzero exit becomes quit=1 in the helper.
@@ -241,6 +247,25 @@ cmd_credential() { # alias, operation. Git runs this; a nonzero exit becomes qui
 
 held_lock=
 unverified=false
+cleaning=false
+pending=0
+
+# A signal waits while a lock changes hands, so held_lock is always right. During cleanup, signals stay ignored.
+hold_signals() {
+  ! "$cleaning" || return 0
+  pending=0
+  trap 'pending=130' INT
+  trap 'pending=131' QUIT
+  trap 'pending=143' TERM HUP
+}
+
+release_signals() {
+  ! "$cleaning" || return 0
+  trap 'exit 130' INT
+  trap 'exit 131' QUIT
+  trap 'exit 143' TERM HUP
+  (( pending == 0 )) || exit "$pending"
+}
 
 clear_git_environment() {
   local name
@@ -253,10 +278,9 @@ clear_git_environment() {
 
 # Git refuses to write while <config>.lock exists, so our whole edit becomes one rename.
 lock_config() {
-  trap '' INT TERM HUP
-  if (set -C; : > "$config_file.lock") 2>/dev/null; then held_lock="$config_file.lock"; fi
-  trap 'exit 130' INT
-  trap 'exit 143' TERM HUP
+  hold_signals
+  if (trap '' INT QUIT TERM HUP; set -C; : > "$config_file.lock") 2>/dev/null; then held_lock="$config_file.lock"; fi
+  release_signals
   [[ -n "$held_lock" ]] || return 1
   cp -p "$config_file" "$held_lock"
 }
@@ -266,8 +290,12 @@ locked_or_fail() {
 }
 
 commit_config() {
-  mv -f "$held_lock" "$config_file"
-  held_lock=
+  local status=0
+  hold_signals
+  (trap '' INT QUIT TERM HUP; exec mv -f "$held_lock" "$config_file") || status=1
+  (( status != 0 )) || held_lock=
+  release_signals
+  return "$status"
 }
 
 edit() { git config --file "$held_lock" "$@"; }
@@ -291,33 +319,34 @@ read_record() {
   fi
 }
 
+# Callers test the result, which turns "set -e" off in here. So each write has its own "return 1".
 remove_binding() { # the caller holds the lock
   local name key recorded
   is_our_binding "$held_lock" || return 1
-  for name in "${hosts[@]}"; do edit --unset-all "credential.https://$name.helper"; done
+  for name in "${hosts[@]}"; do edit --unset-all "credential.https://$name.helper" || return 1; done
   for key in name email; do
     recorded="$(edit --get "github-profile.author$key" 2>/dev/null)" || continue
     if [[ "$(edit --get-all "user.$key" 2>/dev/null)" == "$recorded" ]]; then
-      edit --unset "user.$key"
+      edit --unset "user.$key" || return 1
     else
       say "user.$key changed after bind, so it stays"
     fi
   done
-  edit --remove-section github-profile
+  edit --remove-section github-profile || return 1
   commit_config
 }
 
 # Also runs when bind is interrupted. An unverified binding must not stay.
 cleanup() {
   local status=$? tries=0
+  cleaning=true
   trap - EXIT
-  trap '' INT TERM HUP
+  trap '' INT QUIT TERM HUP
   set +e
   [[ -z "$held_lock" ]] || rm -f "$held_lock"
   held_lock=
   if "$unverified" && read_record && is_our_binding "$config_file"; then
     until lock_config || (( ++tries >= 5 )); do sleep 1; done
-    trap '' INT TERM HUP
     if [[ -n "$held_lock" ]] && remove_binding; then
       say 'the binding was removed again'
     else
@@ -336,7 +365,7 @@ list_worktrees() {
       'worktree '*) path="${line#worktree }" ;;
       prunable*) skip=true ;;
       '')
-        if "$skip"; then say "skipped a deleted worktree: $path"; else worktrees+=("$path"); fi
+        if "$skip"; then say "not checked, because Git cannot find this worktree: $path"; else worktrees+=("$path"); fi
         skip=false ;;
     esac
   done < <(git worktree list --porcelain)
@@ -349,12 +378,19 @@ remote_urls() { # worktree
     git -C "$1" remote get-url --all "$remote"
     git -C "$1" remote get-url --push --all "$remote"
   done < <(git -C "$1" remote) | LC_ALL=C sort -u
+  while IFS= read -r remote; do
+    git -C "$1" ls-remote --get-url -- "$remote"
+  done < <(git -C "$1" config -z --get-regexp "^($remote_choice)\$" |
+    while IFS= read -r -d '' remote; do printf '%s\n' "${remote#*$'\n'}"; done | LC_ALL=C sort -u)
 }
 
 check_worktree() { # worktree
-  local url covered=false
+  local url scopes covered=false
+  local -x LC_ALL=C
   git -C "$1" rev-parse --git-dir >/dev/null 2>&1 || fail "cannot read the worktree $1"
   check_rules "$1"
+  scopes="$(git -C "$1" config --show-scope --name-only --get-regexp '^credential\.(.*\.)?helper$')" || scopes=
+  [[ $'\n'"$scopes" != *$'\n'worktree$'\t'* ]] || fail "the worktree config of $1 sets a credential helper"
   while IFS= read -r url; do
     on_profile_host "$url" || continue
     url="$(lower "$url")"
@@ -453,7 +489,7 @@ cmd_bind() {
     edit github-profile.authorEmail "$author_email"
   fi
   unverified=true
-  commit_config
+  commit_config || fail "cannot write $config_file"
   read_back || fail 'the binding would not be effective everywhere'
   unverified=false
   echo "Bound to $alias."
@@ -472,7 +508,7 @@ cmd_unbind() {
   fi
   trap cleanup EXIT
   locked_or_fail
-  remove_binding || fail 'the repository config changed during unbind; run it again'
+  remove_binding || fail "could not change $config_file; the binding stays"
   echo 'Unbound.'
 }
 

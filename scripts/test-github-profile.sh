@@ -201,6 +201,21 @@ echo 'default login x password NETRC-SECRET' > "$HOME/.netrc"; refused 1 .netrc
 git remote set-url origin https://x:URL-SECRET@github.com/octo/example.git
 refused 1 'remote URL with a password'
 new_repo plain
+for key in branch.main.remote branch.main.pushRemote remote.pushDefault; do
+  git config "$key" https://x:URL-SECRET@github.com/octo/example.git
+  refused 1 'remote URL with a password'
+  git config --unset "$key"
+done
+echo 'machine github.com login x password NETRC-SECRET' > "$tmp/netrc"
+refused 1 "$tmp/netrc" env NETRC="$tmp/netrc" "$profile" run personal -- touch "$tmp/started"
+# An invalid byte must not hide a rule, and the command keeps its locale.
+utf8="$(locale -a | grep -Ei '^(C|en_US)\.utf-?8$' | sed -n 1p)" || die 'no UTF-8 locale'
+printf '[url "git@github.com:\351/"]\n\tinsteadOf = https://github.com/octo/\n' >> "$HOME/.gitconfig"
+cp "$HOME/.gitconfig" "$tmp/gitconfig.before"
+refused 1 'URL rewrite for github.com' env LC_ALL="$utf8" "$profile" run personal -- touch "$tmp/started"
+equal "$utf8" "$(LC_ALL="$utf8" in_run printenv LC_ALL)" 'the locale inside run'
+# An option of exec is not a command: "-c" would start the command without the profile.
+try 127 "$profile" run personal -- -c true
 # Rules for other hosts do not matter.
 global 'url.https://github.com/.insteadOf' git@github.com:
 echo 'machine example.com login x password y' > "$HOME/.netrc"
@@ -297,6 +312,7 @@ git remote set-url origin https://octo-work@github.com/octo/example.git; unchang
 git remote set-url origin https://x:URL-SECRET@github.com/octo/example.git; unchanged bind; says 'password'
 git remote set-url origin https://github.com/octo/example.git
 git remote set-url --push origin git@github.com:octo/example.git; unchanged bind; says 'does not use HTTPS'
+git remote set-url --push origin ssh://git@ssh.github.com:443/octo/example.git; unchanged bind; says 'does not use HTTPS'
 new_repo refusals
 git config credential.helper store; unchanged bind; says 'already sets a credential helper'
 git config --unset credential.helper
@@ -316,6 +332,28 @@ reset_state
 mv .git/config .git/real; ln -s real .git/config; try 1 bind; says 'not a regular file'
 rm .git/config; mv .git/real .git/config
 cd "$tmp"; try 1 bind; says 'not in a Git repository'
+
+# These keys can hold a URL instead of a remote name.
+new_repo url-keys
+for key in branch.main.remote branch.main.pushRemote remote.pushDefault; do
+  git config "$key" git@github.com:octo/example.git; unchanged bind; says 'does not use HTTPS'
+  git config "$key" https://octo-work@github.com/octo/example.git; unchanged bind; says 'user name or password'
+  git config "$key" origin
+done
+try 0 bind
+
+# A failed write is an error, and it leaves the old config and no lock.
+mkdir "$tmp/no-mv" "$tmp/no-unset"
+printf '#!/usr/bin/env bash\nexit 1\n' > "$tmp/no-mv/mv"
+# shellcheck disable=SC2016
+printf '#!/usr/bin/env bash\n[[ " $* " != *" $NO_EDIT "* ]] || exit 1\nexec %q "$@"\n' "$(command -v git)" > "$tmp/no-unset/git"
+chmod +x "$tmp/no-mv/mv" "$tmp/no-unset/git"
+unchanged env PATH="$tmp/no-mv:$PATH" "$profile" unbind --apply; says 'the binding stays'
+for option in --unset-all --remove-section; do
+  unchanged env NO_EDIT="$option" PATH="$tmp/no-unset:$PATH" "$profile" unbind --apply; says 'the binding stays'
+done
+try 0 "$profile" unbind --apply
+unchanged env PATH="$tmp/no-mv:$PATH" "$profile" bind personal --apply; says 'cannot write'
 
 # A lock of another process is never changed or removed.
 new_repo locked
@@ -344,6 +382,24 @@ equal WORK-SECRET "$(login)" 'an interrupted bind leaves no binding'
 equal kept "$(git config test.between)" 'a change made during bind'
 [[ ! -e .git/config.lock ]] || die 'the recovery left its lock'
 
+# Another process takes the lock right after the rename, and a second signal arrives during the recovery.
+mkdir "$tmp/busy-mv"
+cat > "$tmp/busy-mv/mv" <<'FAKE_MV'
+#!/usr/bin/env bash
+/bin/mv "$@" && echo held > .git/config.lock
+kill -TERM $PPID
+FAKE_MV
+# shellcheck disable=SC2016
+printf '#!/usr/bin/env bash\nkill -TERM $PPID\n' > "$tmp/busy-mv/sleep"
+chmod +x "$tmp/busy-mv/"*
+bound_repo busy
+try 143 env PATH="$tmp/busy-mv:$PATH" "$profile" unbind --apply
+equal held "$(cat .git/config.lock)" 'the lock of another process after unbind'
+rm .git/config.lock
+try 143 env PATH="$tmp/busy-mv:$PATH" "$profile" bind personal --apply
+says 'could not remove the unverified binding'
+equal held "$(cat .git/config.lock)" 'the lock of another process after bind'
+
 # Worktrees.
 bound_repo trees
 git worktree add -q "$tmp/trees-linked"
@@ -353,16 +409,26 @@ try 0 "$profile" unbind --apply
 equal PERSONAL-SECRET "$(login)" 'bind from a linked worktree'
 try 0 "$profile" unbind --apply
 git config extensions.worktreeConfig true
+# This helper appears during the write, so only the answer of Git itself can show it.
+mkdir "$tmp/rule-mv"
+cat > "$tmp/rule-mv/mv" <<'FAKE_MV'
+#!/usr/bin/env bash
+/bin/mv "$@"
+git -C "$LINKED" config --worktree --replace-all "credential.$SCOPE.helper" ''
+git -C "$LINKED" config --worktree --add "credential.$SCOPE.helper" default-helper-path
+FAKE_MV
+sed -i.bak "s|default-helper-path|$tmp/fake-bin/default-helper|" "$tmp/rule-mv/mv"
+chmod +x "$tmp/rule-mv/mv"
 for scope in https://github.com https://github.com/octo; do
-  git -C "$tmp/trees-linked" config --worktree "credential.$scope.helper" ''
-  git -C "$tmp/trees-linked" config --worktree --add "credential.$scope.helper" "$tmp/fake-bin/default-helper"
-  try 1 bind
+  try 1 env LINKED="$tmp/trees-linked" SCOPE="$scope" PATH="$tmp/rule-mv:$PATH" "$profile" bind personal --apply
   says "wins in $tmp/trees-linked"
   says 'removed again'
   equal WORK-SECRET "$(login)" 'bind removes a binding that is not effective everywhere'
+  unchanged bind
+  says "the worktree config of $tmp/trees-linked"
   # An inherited GIT_DIR must not hide the linked worktree.
-  try 1 env GIT_DIR="$PWD/.git" "$profile" bind personal --apply
-  says "wins in $tmp/trees-linked"
+  unchanged env GIT_DIR="$PWD/.git" "$profile" bind personal --apply
+  says "the worktree config of $tmp/trees-linked"
   git -C "$tmp/trees-linked" config --worktree --unset-all "credential.$scope.helper"
 done
 git -C "$tmp/trees-linked" config --worktree http.extraHeader 'Authorization: HEADER-SECRET'
@@ -370,7 +436,7 @@ unchanged bind
 says extraHeader
 rm -rf "$tmp/trees-linked"
 try 0 bind
-says 'skipped a deleted worktree'
+says 'Git cannot find this worktree'
 
 # Submodules are named, because the binding does not cover them.
 new_repo modules

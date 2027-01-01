@@ -143,11 +143,15 @@ name the setting and its file:
 
 - an `http.extraHeader` setting;
 - an `insteadOf` or `pushInsteadOf` rewrite for the host;
-- a remote URL with a password;
-- a `~/.netrc` entry for the host, or a `default` entry.
+- a URL with a password in a remote, `branch.<name>.remote`, `branch.<name>.pushRemote`
+  or `remote.pushDefault`;
+- an entry for the host or a `default` entry in `~/.netrc` or in the file that `NETRC` names.
 
 `bind` also stops if a remote for the host does not use HTTPS or has a user name in
 its URL, or if the repository already has a credential helper.
+
+`bind` names a worktree that Git cannot find, and does not check it. If you moved that
+worktree, run `git worktree repair` and then `bind` again.
 
 If `bind` cannot lock the config, another Git command is writing to it, or an earlier
 one was killed. The message names the lock file. Delete it only if no Git command is
@@ -165,13 +169,16 @@ running in that repository.
 - A shell startup file can export `GH_TOKEN` again inside `run`.
 - `run` checks the Git settings of the start directory only, not of a directory that
   you enter later.
-- `bind` does not see a setting that you add later. Run `bind` again to check.
-- A child process that sets its own `GIT_CONFIG_COUNT` removes the Git part of `run`.
+- `bind` does not see a setting that starts to apply later: one that you add, an
+  `includeIf` for another branch, or a `NETRC` variable. Run `bind` again to check.
+- A child process that sets or clears `GIT_CONFIG_COUNT` removes the Git part of `run`.
+  Git then uses the default account. Some scripts clear all Git variables this way.
 - `run` cannot see a tmux server that you start later from a shell inside it.
 - Session restore tools start plain `claude` or `codex`. A restored session uses the
   default account.
 - A process that was already open, such as an editor, does not get the profile.
-- SSH remotes and native Windows are not covered.
+- SSH remotes and native Windows are not covered. `bind` cannot recognize an SSH host
+  alias, so a push URL that uses one still uses the SSH key.
 
 ## Check your setup
 
