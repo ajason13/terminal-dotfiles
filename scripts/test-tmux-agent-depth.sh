@@ -278,6 +278,91 @@ fire_notification permission_prompt
 fire_with_source SessionStart resume
 check "resume clears a stale prompt" "clear" "$(needs_state)"
 
+# --- a permission request names its agent; the notification after it does not ---
+fire_lead UserPromptSubmit
+fire PermissionRequest a1
+check "a request alone does not mark blocked" "clear" "$(needs_state)"
+fire_notification permission_prompt
+check "the notification after it marks blocked" "blocked" "$(needs_state)"
+fire PostToolBatch b2
+fire_lead PostToolBatch
+check "the lead and other subagents keep a subagent's prompt" "blocked" "$(needs_state)"
+fire PostToolBatch a1
+check "the asking subagent's tool batch clears its prompt" "clear" "$(needs_state)"
+fire PermissionRequest a1
+fire_notification permission_prompt
+fire SubagentStop a1
+check "the asking subagent's end clears its prompt" "clear" "$(needs_state)"
+fire PermissionRequest a1
+fire PermissionRequest b2
+fire_notification permission_prompt
+fire PostToolBatch b2
+check "the second asker does not replace the first" "blocked" "$(needs_state)"
+fire PostToolBatch a1
+check "both answers clear blocked" "clear" "$(needs_state)"
+fire PermissionRequest a1
+fire PostToolBatch a1
+fire_lead PermissionRequest
+fire_notification permission_prompt
+fire_lead PostToolBatch
+check "a request that was allowed without a prompt leaves no asker" "clear" "$(needs_state)"
+fire PermissionRequest a1
+fire PermissionRequest b2
+fire_notification permission_prompt
+fire PostToolBatch a1
+check "a queued prompt keeps blocked" "blocked" "$(needs_state)"
+fire_notification permission_prompt
+fire PostToolBatch b2
+check "the last answer clears blocked" "clear" "$(needs_state)"
+fire_lead PermissionRequest
+fire_notification permission_prompt
+fire PostToolBatch b2
+fire SubagentStop b2
+check "a subagent keeps a lead request blocked" "blocked" "$(needs_state)"
+fire_lead PostToolBatch
+check "the lead's tool batch clears its request" "clear" "$(needs_state)"
+fire PermissionRequest a1
+fire_notification permission_prompt
+fire_notification elicitation_dialog
+fire PostToolBatch a1
+check "a question behind a subagent's prompt keeps blocked" "blocked" "$(needs_state)"
+fire_lead PostToolBatch
+check "answering that question clears blocked" "clear" "$(needs_state)"
+fire PermissionRequest a1
+fire_notification permission_prompt
+fire_lead UserPromptSubmit
+check "a typed prompt clears a subagent's prompt" "clear" "$(needs_state)"
+fire_notification permission_prompt
+fire_lead PostToolBatch
+check "a typed prompt also forgets the request" "clear" "$(needs_state)"
+fire PermissionRequest a1
+fire_notification permission_prompt
+printf '{"hook_event_name":"Stop","last_assistant_message":"Merge it?"}' | TMUX_PANE=%9 "$hook"
+fire PostToolBatch a1
+check "a handback behind a subagent's prompt keeps blocked" "blocked" "$(needs_state)"
+fire_lead UserPromptSubmit
+check "replying to it clears blocked" "clear" "$(needs_state)"
+fire PermissionRequest ../../escape
+check "a request cannot write outside the pane's state" "escape" \
+  "$(ls "$TMUX_LLM_STATE_HOME/panes/9.asks")"
+# Output from this event can answer the prompt, so it must stay silent and exit 0.
+for payload in '{"hook_event_name":"PermissionRequest","agent_id":"a1","tool_name":"Bash"}' \
+  '{"hook_event_name":"PermissionRequest","agent_id":{"x":1},"tool_input":[]}' \
+  '{"hook_event_name":"PermissionRequest"' ''; do
+  rc=0
+  out="$(printf '%s' "$payload" | TMUX_PANE=%9 "$hook" 2>&1)" || rc=$?
+  check "a request hook never answers the prompt: ${payload:0:60}" "0:" "$rc:$out"
+done
+blocked_home="$test_home/not-a-directory"
+: > "$blocked_home"
+rc=0
+out="$(printf '{"hook_event_name":"PermissionRequest","agent_id":"a1"}' \
+  | TMUX_LLM_STATE_HOME="$blocked_home" TMUX_PANE=%9 "$hook" 2>&1)" || rc=$?
+check "nor when its state cannot be written" "0:" "$rc:$out"
+fire_lead SessionEnd
+check "session end forgets requests" "absent" \
+  "$(if [[ -e "$TMUX_LLM_STATE_HOME/panes/9.asks" ]]; then printf 'present'; else printf 'absent'; fi)"
+
 # --- Esc ends the lead's turn, and only the lead's -----------------------------
 # Captured from Claude Code 2.1.358, without ids and paths. It never carries an agent_id.
 fire_interrupt() {  # reason [agent_id]
@@ -347,6 +432,10 @@ check "TMUX_LLM_HANDBACK=0 sends no flag" \
 fire_stop_msg 'Ship it?' sub1
 check "a subagent's question sends no flag" \
   "observe --event Stop --session  --agent sub1 --notification  --prompt " "$(helper_args)"
+
+printf '{"hook_event_name":"PermissionRequest","agent_id":"sub1","tool_name":"Bash","tool_input":{"command":"SECRET"}}' | TMUX_PANE=%9 "$hook"
+check "a request reaches the helper with its agent, never its input" \
+  "observe --event PermissionRequest --session  --agent sub1 --notification  --prompt " "$(helper_args)"
 
 printf '{"hook_event_name":"Interrupt","prompt_id":"p-1"}' | TMUX_PANE=%9 "$hook"
 check "an interrupt tells the helper which prompt it ended" \

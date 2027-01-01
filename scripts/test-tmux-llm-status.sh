@@ -304,7 +304,11 @@ mkdir -p "$TMUX_LLM_STATE_HOME/panes/99999.agents"
 : > "$TMUX_LLM_STATE_HOME/panes/99999.meta"
 agents_for alpha:a1 2
 busy_for alpha:a1
+mkdir -p "$TMUX_LLM_STATE_HOME/panes/99999.asks"
+: > "$TMUX_LLM_STATE_HOME/panes/99999.asks/ghost"
 "$bin" prune
+check "prune drops permission requests for dead panes" "absent" \
+  "$(exists "$TMUX_LLM_STATE_HOME/panes/99999.asks")"
 check "prune drops dirs for dead panes" "absent" \
   "$(exists "$TMUX_LLM_STATE_HOME/panes/99999.agents")"
 check "prune drops busy markers for dead panes" "absent" \
