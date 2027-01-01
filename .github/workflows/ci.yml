@@ -72,6 +72,7 @@ jobs:
           bash scripts/test-verify.sh
           bash scripts/test-install-macos.sh
           bash scripts/test-codex-restore.sh
+          bash scripts/test-github-profile.sh
           bash scripts/test-tmux-agent-resume.sh
           python3 scripts/test-crash-recover.py
           ./scripts/test-import-background-inbox.sh
@@ -178,3 +179,5 @@ jobs:
           python3 scripts/test-tmux-observation-integration.py
       - name: Check the wake job with macOS bash
         run: bash scripts/test-tmux-agent-wake.sh
+      - name: Check GitHub account profiles with macOS bash
+        run: /bin/bash scripts/test-github-profile.sh

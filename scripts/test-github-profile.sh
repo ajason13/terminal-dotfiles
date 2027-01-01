@@ -1,0 +1,228 @@
+#!/usr/bin/env bash
+# The fake gh copies the real fallback: a lookup without --user, or with an empty one, can return the default account's token.
+set -euo pipefail
+
+repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+tmp="$(cd "$(mktemp -d)" && pwd -P)"
+trap 'rm -rf "$tmp"' EXIT
+
+for name in $(git rev-parse --local-env-vars) GH_TOKEN GITHUB_TOKEN GH_HOST GH_CONFIG_DIR XDG_CONFIG_HOME SSH_ASKPASS; do unset "$name"; done
+export HOME="$tmp/home" GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 FAKE="$tmp/fake"
+export GIT_ASKPASS="$tmp/fake-bin/askpass"
+mkdir -p "$HOME/.local/bin" "$HOME/.config/gh" "$HOME/.config/gh-personal" "$HOME/.config/gh-other" \
+  "$HOME/.config/github-profile" "$tmp/fake-bin" "$FAKE/users"
+ln -s "$repo_root/bin/github-profile" "$HOME/.local/bin/github-profile"
+profile="$HOME/.local/bin/github-profile"
+profiles="$HOME/.config/github-profile/profiles"
+
+cat > "$tmp/fake-bin/gh" <<'FAKE_GH'
+#!/usr/bin/env bash
+command="$1 $2"; shift 2
+user='' host=''
+while (( $# )); do
+  case "$1" in
+    --user) user="$2"; shift ;;
+    --hostname | -h) host="$2"; shift ;;
+  esac
+  shift
+done
+active="$(cat "$GH_CONFIG_DIR/user-$host" 2>/dev/null)"
+case "$command" in
+  'config get') [[ -n "$active" ]] && echo "$active" ;;
+  'auth token')
+    if [[ -n "$user" ]]; then cat "$FAKE/users/$user" 2>/dev/null; exit; fi
+    [[ -z "${GH_TOKEN:-}" ]] || { echo "$GH_TOKEN"; exit; }
+    cat "$GH_CONFIG_DIR/plain-token" 2>/dev/null || cat "$FAKE/users/$active" 2>/dev/null || cat "$FAKE/shared-slot" ;;
+  'api user') cat "$FAKE/api-login-$host" ;;
+esac
+FAKE_GH
+cat > "$tmp/fake-bin/askpass" <<'FAKE_ASKPASS'
+#!/usr/bin/env bash
+echo asked >> "$FAKE/askpass-calls"
+echo ASKPASS-SECRET
+FAKE_ASKPASS
+cat > "$tmp/fake-bin/default-helper" <<'FAKE_HELPER'
+#!/usr/bin/env bash
+[[ "$1" != get ]] || printf 'username=octo-work\npassword=WORK-SECRET\n'
+FAKE_HELPER
+chmod +x "$tmp/fake-bin/"*
+export PATH="$tmp/fake-bin:$PATH"
+
+reset_state() {
+  rm -f "$HOME/.netrc" "$HOME/.config/gh-personal/"* "$FAKE/askpass-calls"
+  echo octo-work > "$HOME/.config/gh/user-github.com"
+  echo octo-personal > "$HOME/.config/gh-personal/user-github.com"
+  echo octo-other > "$HOME/.config/gh-other/user-github.com"
+  echo WORK-SECRET > "$FAKE/users/octo-work"
+  echo PERSONAL-SECRET > "$FAKE/users/octo-personal"
+  echo OTHER-SECRET > "$FAKE/users/octo-other"
+  echo WORK-SECRET > "$FAKE/shared-slot"
+  echo octo-personal > "$FAKE/api-login-github.com"
+  cat > "$profiles" <<'PROFILES'
+[profile "personal"]
+  host = github.com
+  user = octo-personal
+  configDir = ~/.config/gh-personal
+  name = Octo Personal
+  email = octo-personal@example.com
+[profile "other"]
+  host = github.com
+  user = octo-other
+  configDir = ~/.config/gh-other
+PROFILES
+  printf '[credential]\n\thelper = %s\n[user]\n\tname = Global\n\temail = global@example.com\n' \
+    "$tmp/fake-bin/default-helper" > "$HOME/.gitconfig"
+  cp "$HOME/.gitconfig" "$tmp/gitconfig.before"
+}
+die() { printf 'FAIL: %s\n' "$*" >&2; [[ ! -f "$tmp/out" ]] || cat "$tmp/out" >&2; exit 1; }
+equal() { [[ "$1" == "$2" ]] || die "$3 (want '$1', got '$2')"; }
+says() { grep -Fq -- "$1" "$tmp/out" || die "no message: $1"; }
+# Every command of the script goes through here, so a token in any message fails the suite.
+try() { # expected status, command...
+  local want="$1" got=0
+  shift
+  "$@" > "$tmp/out" 2>&1 || got=$?
+  ! grep -q SECRET "$tmp/out" || die "a token was printed by: $*"
+  equal "$want" "$got" "exit status of: $*"
+  cmp -s "$HOME/.gitconfig" "$tmp/gitconfig.before" || die "the global config changed: $*"
+}
+global() { git config --file "$HOME/.gitconfig" "$@"; cp "$HOME/.gitconfig" "$tmp/gitconfig.before"; }
+new_repo() { # name
+  rm -rf "${tmp:?}/$1"
+  git init -q "$tmp/$1"
+  git -C "$tmp/$1" remote add origin https://github.com/octo/example.git
+  git -C "$tmp/$1" commit -q --allow-empty -m first
+  cd "$tmp/$1"
+}
+login() { # [directory] [url]: the login that Git would use, or "stopped"
+  printf 'url=%s\n\n' "${2:-https://github.com/octo/example.git}" |
+    git -C "${1:-.}" credential fill 2>/dev/null | sed -n 's/^password=//p' | grep . || echo stopped
+}
+in_run() { "$profile" run personal -- "$@"; }
+no_askpass() { [[ ! -e "$FAKE/askpass-calls" ]] || die "askpass was called: $1"; }
+unchanged() { # command...: must stop and leave the repository config as it is
+  cp .git/config "$tmp/config.before"
+  try 1 "$@"
+  cmp -s .git/config "$tmp/config.before" || die "the config changed: $*"
+  [[ ! -e .git/config.lock ]] || die "a lock stayed: $*"
+}
+export -f login
+reset_state
+
+# --- run, check and credential ---------------------------------------------
+run_tests() {
+new_repo plain
+equal WORK-SECRET "$(login)" 'an unbound repository keeps the default account'
+
+# Two sessions at the same time: each waits until the other has started.
+session() { # alias, own mark, other mark
+  # shellcheck disable=SC2016
+  "$profile" run "$1" -- bash -c 'touch "$1"; for i in $(seq 100); do [[ -e "$2" ]] && break; sleep 0.1; done
+    [[ -e "$2" ]] && echo "$GITHUB_PROFILE ${GH_CONFIG_DIR##*/} $(login)"' _ "$tmp/$2" "$tmp/$3"
+}
+session personal one two > "$tmp/first" & first=$!
+session other two one > "$tmp/second" & second=$!
+wait "$first" || die 'the first parallel session failed'
+wait "$second" || die 'the second parallel session failed'
+equal 'personal gh-personal PERSONAL-SECRET' "$(cat "$tmp/first")" 'first parallel session'
+equal 'other gh-other OTHER-SECRET' "$(cat "$tmp/second")" 'second parallel session'
+equal WORK-SECRET "$(login)" 'the default context after two sessions'
+equal PERSONAL-SECRET "$(in_run bash -c 'login . https://gist.github.com/1.git')" 'run covers gists'
+equal OTHER-SECRET "$(in_run "$profile" run other -- bash -c login)" 'the inner run wins'
+equal 7 "$(in_run bash -c 'exit 7' || echo $?)" 'run passes the exit status'
+equal 'a b|' "$(in_run printf '%s|' 'a b')" 'run keeps arguments'
+equal kept "$(GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=test.key GIT_CONFIG_VALUE_0=kept in_run git config test.key)" 'run keeps entries of the caller'
+
+# shellcheck disable=SC2016
+try 0 env GH_TOKEN=ENV-SECRET GITHUB_TOKEN=ENV-SECRET GH_ENTERPRISE_TOKEN=ENV-SECRET GITHUB_ENTERPRISE_TOKEN=ENV-SECRET \
+  GH_HOST=example.com GIT_CONFIG_PARAMETERS="'credential.helper='" "$profile" run personal -- \
+  bash -c '[[ -z "${GH_TOKEN+x}${GITHUB_TOKEN+x}${GH_ENTERPRISE_TOKEN+x}${GITHUB_ENTERPRISE_TOKEN+x}${GH_HOST+x}${GIT_CONFIG_PARAMETERS+x}" ]]'
+for name in GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN GH_HOST GIT_CONFIG_PARAMETERS; do says "$name"; done
+try 0 env SHELLOPTS=xtrace "$profile" check personal
+
+refused() { # status, text, [command...]
+  local want="$1" text="$2"
+  shift 2
+  (( $# )) || set -- "$profile" run personal -- touch "$tmp/started"
+  try "$want" "$@"
+  says "$text"
+  [[ ! -e "$tmp/started" ]] || die "the command started although: $text"
+  reset_state
+}
+set_profile() { git config --file "$profiles" "profile.personal.$1" "$2"; }
+rm "$profiles"; refused 2 'no profile file'
+refused 2 'the alias may hold' "$profile" run '../x' -- true
+refused 2 'host is missing' "$profile" run nobody -- true
+set_profile user ''; refused 2 'user is missing'
+printf '[profile "personal"]\nhost = github.com\nuser\nconfigDir = ~/.config/gh-personal\n' > "$profiles"; refused 2 'user is missing'
+set_profile host https://github.com; refused 2 'not a bare host name'
+# shellcheck disable=SC2088
+set_profile configDir '~/.config/gh'; refused 2 'default gh directory'
+ln -s "$HOME/.config/gh" "$tmp/alias-of-default"; set_profile configDir "$tmp/alias-of-default"; refused 2 'default gh directory'
+set_profile configDir "$tmp/none"; refused 2 'configDir is missing'
+echo octo-work > "$HOME/.config/gh-personal/user-github.com"; refused 1 'not signed in as the profile user'
+rm "$HOME/.config/gh-personal/user-github.com"; refused 1 'not signed in as the profile user'
+rm "$FAKE/users/octo-personal"; refused 1 'no stored login'
+echo WORK-SECRET > "$HOME/.config/gh-personal/plain-token"; refused 1 "not the profile user's"
+refused 1 'does not start tmux' "$profile" run personal -- tmux new
+refused 1 'does not start tmux' "$profile" run personal -- /opt/bin/tmux
+mkdir "$tmp/old-git"
+# shellcheck disable=SC2016
+printf '#!/usr/bin/env bash\n[[ "$1" != version ]] || { echo git version 2.30.9; exit; }\nexec %q "$@"\n' "$(command -v git)" > "$tmp/old-git/git"
+chmod +x "$tmp/old-git/git"
+refused 1 'Git 2.31' env PATH="$tmp/old-git:$PATH" "$profile" run personal -- touch "$tmp/started"
+refused 2 'Usage' "$profile" run personal touch "$tmp/started"
+
+# Rules that make Git skip the helper. The keys hold tokens, and try() checks that no message shows one.
+rule() { # text, key, value
+  global "$2" "$3"
+  refused 1 "$1"
+}
+rule 'address with a login' 'url.https://x:URL-SECRET@github.com/.insteadOf' https://github.com/
+rule 'address with a login' 'url.https://x:URL-SECRET@github.com/.insteadOf' gh:
+rule 'URL rewrite for github.com' 'url.git@github.com:octo/.insteadOf' https://github.com/octo/
+rule 'URL rewrite for github.com' 'url.https://mirror.example/.pushInsteadOf' https://
+rule 'a URL rewrite for' 'url.git@gist.github.com:.insteadOf' https://gist.github.com/
+rule extraHeader 'http.https://github.com/octo/.extraHeader' 'Authorization: HEADER-SECRET'
+rule extraHeader http.extraHeader 'Authorization: HEADER-SECRET'
+echo 'machine github.com login x password NETRC-SECRET' > "$HOME/.netrc"; refused 1 .netrc
+echo 'machine "github.com" login x password NETRC-SECRET' > "$HOME/.netrc"; refused 1 .netrc
+echo 'default login x password NETRC-SECRET' > "$HOME/.netrc"; refused 1 .netrc
+git remote set-url origin https://x:URL-SECRET@github.com/octo/example.git
+refused 1 'remote URL with a password'
+new_repo plain
+# Rules for other hosts do not matter.
+global 'url.https://github.com/.insteadOf' git@github.com:
+echo 'machine example.com login x password y' > "$HOME/.netrc"
+try 0 "$profile" run personal -- true
+reset_state
+
+try 0 "$profile" check personal
+try 0 "$profile" check personal --online
+echo example-user > "$HOME/.config/gh-personal/user-example.com"
+echo example-user > "$FAKE/api-login-example.com"
+try 0 "$profile" check personal --online
+echo octo-work > "$FAKE/api-login-github.com"
+try 1 "$profile" check personal --online
+says 'another account'
+reset_state
+try 0 env GH_CONFIG_DIR="$HOME/.config/gh-personal" "$profile" check personal
+ask() { printf '%s\n' "${@:2}" '' | "$profile" credential personal "$1" 2>/dev/null; }
+equal $'username=octo-personal\npassword=PERSONAL-SECRET' "$(ask get protocol=https host=github.com)" 'credential get'
+equal '' "$(ask store protocol=https host=github.com)" 'store prints nothing'
+for request in 'protocol=https host=example.com' 'protocol=http host=github.com' 'protocol=https host=github.com username=octo-work'; do
+  # shellcheck disable=SC2086
+  ! ask get $request > "$tmp/out" || die "credential answered: $request"
+  equal '' "$(cat "$tmp/out")" "output for: $request"
+done
+
+# A failing profile stops Git before askpass.
+# shellcheck disable=SC2016
+equal stopped "$(in_run bash -c 'rm "$FAKE/users/octo-personal"; login')" 'a login that is lost during run'
+no_askpass run
+reset_state
+
+}
+
+run_tests
+echo "github-profile: selects one account and never falls back"

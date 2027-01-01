@@ -1,0 +1,246 @@
+#!/usr/bin/env bash
+# Opt-in GitHub account profiles for gh and Git over HTTPS. Guide: docs/github-profiles.md.
+# gh and Git both fall back to another account, so every failure here must stop instead of continue.
+{ set +x; } 2>/dev/null # an inherited xtrace would print tokens
+set -euo pipefail
+unset GIT_CONFIG # it redirects "git config" and would hide rules from the scans below
+
+profiles="$HOME/.config/github-profile/profiles"
+installed="$HOME/.local/bin/github-profile"
+
+usage() {
+  cat <<'USAGE'
+Usage:
+  github-profile check <alias> [--online]
+  github-profile run <alias> -- <command> [args]
+
+Profiles live in ~/.config/github-profile/profiles.
+
+Exit status: 0 good, 1 a check failed, 2 bad usage or an invalid profile.
+USAGE
+}
+
+say() { printf 'github-profile: %s\n' "$*" >&2; }
+fail() { say "$*"; exit 1; }
+invalid() { say "$*"; exit 2; }
+bad_usage() { usage >&2; exit 2; }
+lower() { printf '%s' "$1" | LC_ALL=C tr '[:upper:]' '[:lower:]'; }
+
+valid_name() { local LC_ALL=C; [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9_-]*$ ]]; }
+valid_host() { local LC_ALL=C; [[ "$1" =~ ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$ ]]; }
+
+# --- Profile and gh ---------------------------------------------------------
+
+set_hosts() { # host
+  hosts=("$1")
+  [[ "$1" != github.com ]] || hosts+=(gist.github.com)
+}
+
+profile_value() { git config --file "$profiles" "${@:2}" --get "profile.$alias.$1" 2>/dev/null || true; }
+
+load_profile() { # alias
+  local default_dir
+  alias="$1"
+  valid_name "$alias" || invalid 'the alias may hold only letters, digits, "-" and "_"'
+  [[ -f "$profiles" ]] || invalid "no profile file at $profiles"
+  git config --file "$profiles" --list >/dev/null 2>&1 || invalid "cannot read $profiles"
+  host="$(profile_value host)"
+  user="$(profile_value user)"
+  config_dir="$(profile_value configDir --type=path)"
+  valid_host "$host" || invalid "$alias: host is missing or is not a bare host name"
+  # gh treats an empty user as "no user", and then answers with the default account.
+  valid_name "$user" || invalid "$alias: user is missing or invalid"
+  [[ "$config_dir" == /* && -d "$config_dir" ]] || invalid "$alias: configDir is missing or is not a directory"
+  for default_dir in "${XDG_CONFIG_HOME:-$HOME/.config}/gh" "$HOME/.config/gh"; do
+    [[ ! "$config_dir" -ef "$default_dir" ]] || invalid "$alias: configDir is the default gh directory"
+  done
+  set_hosts "$host"
+}
+
+# GH_HOST is removed too: with it, gh skips its login check and can use the default account.
+clean_environment() { # [quiet]
+  local name
+  for name in GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN GH_HOST; do
+    [[ -n "${!name+set}" ]] || continue
+    [[ "${1:-}" == quiet ]] || say "ignoring $name from the environment"
+    unset "$name"
+  done
+  export GH_CONFIG_DIR="$config_dir"
+}
+
+stored_token() { gh auth token --no-refresh --hostname "$host" "$@" 2>/dev/null; }
+
+check_stored_login() {
+  local active_user own_token active_token
+  command -v gh >/dev/null 2>&1 || fail 'gh is not installed'
+  active_user="$(gh config get user -h "$host" 2>/dev/null)" || active_user=
+  [[ "$active_user" == "$user" ]] || fail "$alias: the gh directory is not signed in as the profile user"
+  # Only a lookup with --user has no fallback to the keychain entry that all gh directories share.
+  own_token="$(stored_token --user "$user")" && [[ -n "$own_token" ]] ||
+    fail "$alias: no stored login for the profile user (or gh is too old); sign in again"
+  active_token="$(stored_token)" || active_token=
+  [[ "$active_token" == "$own_token" ]] || fail "$alias: gh would use a token that is not the profile user's"
+}
+
+require_git() {
+  local version major minor
+  version="$(git version)"
+  version="${version#git version }"
+  major="${version%%.*}"
+  minor="${version#*.}"
+  minor="${minor%%.*}"
+  # Older Git ignores GIT_CONFIG_COUNT without a message.
+  (( major > 2 || (major == 2 && minor >= 31) )) || fail 'Git 2.31 or newer is required'
+}
+
+require_installed() { [[ -x "$installed" ]] || fail "$installed is not installed"; }
+
+# $HOME stays literal. If this script is gone, the shell fails and "quit=1" stops Git before it asks an askpass program.
+# shellcheck disable=SC2016
+helper_for() { printf '!f() { "$HOME/.local/bin/github-profile" credential %s "$1" || echo quit=1; }; f' "$1"; }
+
+# --- Rules that would make Git skip the helper ------------------------------
+
+url_host() { # url
+  local url
+  url="$(lower "$1")"
+  case "$url" in
+    *://*) url="${url#*://}"; url="${url%%/*}"; url="${url##*@}"; printf '%s' "${url%%:*}" ;;
+    *:*) url="${url%%:*}"; [[ "$url" == */* ]] || printf '%s' "${url##*@}" ;;
+  esac
+}
+
+on_profile_host() { # url
+  local name found
+  found="$(url_host "$1")"
+  for name in "${hosts[@]}"; do [[ "$found" != "$name" ]] || return 0; done
+  return 1
+}
+
+refuse_rule() { # rule, config origin
+  fail "$1 is set in ${2#file:}; Git would not use the profile for ${host}"
+}
+
+# Messages name the rule and its file only. A key such as url.<base>.insteadOf can hold a token.
+check_rules() { # directory
+  local status=0 origin entry key value name pattern
+  local keys='^(url\..*\.(push)?insteadof|http\.(.*\.)?extraheader|remote\..*\.(push)?url)$'
+  git -C "$1" config --get-regexp "$keys" >/dev/null 2>&1 || status=$?
+  (( status <= 1 )) || fail "cannot read the Git config for $1"
+  while IFS= read -r -d '' origin && IFS= read -r -d '' entry; do
+    key="${entry%%$'\n'*}"
+    value=
+    [[ "$entry" != *$'\n'* ]] || value="$(lower "${entry#*$'\n'}")"
+    case "$key" in
+      http.*) refuse_rule 'an http extraHeader' "$origin" ;;
+      remote.*)
+        if [[ "$value" =~ ^https?://[^/@]*:[^/]*@ ]] && on_profile_host "$value"; then
+          refuse_rule 'a remote URL with a password' "$origin"
+        fi ;;
+      url.*)
+        key="$(lower "${key#url.}")"
+        [[ ! "$key" =~ ^https?://[^/]*@ ]] || refuse_rule 'a URL rewrite to an address with a login' "$origin"
+        for name in "${hosts[@]}"; do
+          [[ "https://$name/" != "$value"* && "$value" != http*://*"$name"* ]] ||
+            refuse_rule "a URL rewrite for $name" "$origin"
+        done ;;
+    esac
+  done < <(git -C "$1" config -z --show-origin --get-regexp "$keys" 2>/dev/null)
+
+  if [[ -r "$HOME/.netrc" ]]; then
+    pattern=default
+    for name in "${hosts[@]}"; do pattern+="|${name//./\\.}"; done
+    if grep -Eiq "(^|[[:space:]\"])($pattern)([[:space:]\"]|\$)" "$HOME/.netrc"; then
+      refuse_rule 'a login for the host or a default login' "$HOME/.netrc"
+    fi
+  fi
+}
+
+# --- check, run, credential -------------------------------------------------
+
+cmd_check() {
+  local online=false login notice
+  [[ $# -ge 1 ]] || bad_usage
+  load_profile "$1"
+  shift
+  case "$*" in '') ;; --online) online=true ;; *) bad_usage ;; esac
+  clean_environment
+  check_stored_login
+  notice="$(gh auth token --no-refresh --hostname "$host" --user "$user" 2>&1 >/dev/null)" || true
+  [[ "$notice" != *'will expire'* ]] || say "$alias: this login expires; sign in again with --no-expiring"
+  if "$online"; then
+    login="$(gh api user --hostname "$host" --jq .login 2>/dev/null)" ||
+      fail "$alias: $host did not confirm the login"
+    [[ "$login" == "$user" ]] || fail "$alias: the token belongs to another account"
+    echo "$alias: confirmed by $host"
+  else
+    echo "$alias: stored login found (use --online to confirm the account)"
+  fi
+}
+
+cmd_run() {
+  local count name
+  [[ $# -ge 3 && "$2" == -- ]] || bad_usage
+  load_profile "$1"
+  shift 2
+  # A tmux server keeps the environment of its first client and would give the profile to later sessions.
+  [[ "${1##*/}" != tmux ]] || fail 'run does not start tmux; start it first, then use run inside a pane'
+  require_git
+  require_installed
+  count="${GIT_CONFIG_COUNT:-0}"
+  [[ "$count" =~ ^(0|[1-9][0-9]{0,4})$ ]] || fail 'GIT_CONFIG_COUNT is not a number'
+  if [[ -n "${GIT_CONFIG_PARAMETERS+set}" ]]; then
+    say 'ignoring GIT_CONFIG_PARAMETERS from the environment'
+    unset GIT_CONFIG_PARAMETERS
+  fi
+  clean_environment
+  check_stored_login
+  check_rules .
+  for name in "${hosts[@]}"; do
+    export "GIT_CONFIG_KEY_$count=credential.https://$name.helper" "GIT_CONFIG_VALUE_$count="
+    count=$((count + 1))
+    export "GIT_CONFIG_KEY_$count=credential.https://$name.helper" "GIT_CONFIG_VALUE_$count=$(helper_for "$alias")"
+    count=$((count + 1))
+  done
+  export GIT_CONFIG_COUNT="$count" GITHUB_PROFILE="$alias"
+  exec "$@"
+}
+
+cmd_credential() { # alias, operation. Git runs this; a nonzero exit becomes quit=1 in the helper.
+  local line protocol='' asked_host='' asked_user='' name known=false token
+  [[ $# -eq 2 ]] || bad_usage
+  case "$2" in get) ;; store | erase) return 0 ;; *) bad_usage ;; esac
+  load_profile "$1"
+  while IFS= read -r line && [[ -n "$line" ]]; do
+    case "$line" in
+      protocol=*) protocol="${line#*=}" ;;
+      host=*) asked_host="$(lower "${line#*=}")" ;;
+      username=*) asked_user="${line#*=}" ;;
+    esac
+  done
+  for name in "${hosts[@]}"; do [[ "$asked_host" != "$name" ]] || known=true; done
+  if [[ "$protocol" != https ]]; then known=false; fi
+  "$known" || fail "$alias: refused a request for another host or protocol"
+  [[ -z "$asked_user" || "$asked_user" == "$user" ]] || fail "$alias: refused a request for another user"
+  if [[ -n "${GITHUB_PROFILE_PROBE:-}" ]]; then
+    printf 'username=%s\npassword=probe\n' "$GITHUB_PROFILE_PROBE"
+    return 0
+  fi
+  # An editor started from the Dock has a short PATH.
+  PATH="$PATH:/opt/homebrew/bin:/usr/local/bin:/home/linuxbrew/.linuxbrew/bin"
+  clean_environment quiet
+  token="$(gh auth token --hostname "$host" --user "$user" 2>/dev/null)" && [[ -n "$token" ]] ||
+    fail "$alias: no stored login for the profile user; sign in again"
+  printf 'username=%s\npassword=%s\n' "$user" "$token"
+}
+
+[[ $# -ge 1 ]] || bad_usage
+command="$1"
+shift
+case "$command" in
+  check) cmd_check "$@" ;;
+  run) cmd_run "$@" ;;
+  credential) cmd_credential "$@" ;;
+  -h | --help) usage ;;
+  *) bad_usage ;;
+esac
