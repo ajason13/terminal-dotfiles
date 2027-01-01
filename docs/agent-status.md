@@ -196,6 +196,9 @@ appending to any array that already exists:
     "Notification": [
       { "matcher": "permission_prompt|elicitation_dialog|elicitation_url_dialog", "hooks": [{ "type": "command", "command": "$HOME/.claude/hooks/tmux-agent-depth.sh", "timeout": 5 }] }
     ],
+    "PermissionRequest": [
+      { "hooks": [{ "type": "command", "command": "$HOME/.claude/hooks/tmux-agent-depth.sh", "timeout": 5 }] }
+    ],
     "Interrupt": [
       { "hooks": [{ "type": "command", "command": "$HOME/.claude/hooks/tmux-agent-depth.sh", "timeout": 5 }] }
     ]
@@ -204,10 +207,17 @@ appending to any array that already exists:
 ```
 
 The first four are the busy marker, the next two are depth, the next two
-reset a pane, `Notification` is the blocked `!`, and `Interrupt` clears the
-working marker or `!` when you press Esc. Registering only some is fine - each
-state degrades to absent rather than wrong - but dropping `Stop` leaves every
-pane spinning until the TTL expires.
+reset a pane, `Notification` is the blocked `!`, `PermissionRequest` tells whose
+prompt it is, and `Interrupt` clears the working marker or `!` when you press Esc.
+Registering only some is fine - most states degrade to absent rather than wrong -
+but dropping `Stop` leaves every pane spinning until the TTL expires.
+
+[`PermissionRequest`](https://code.claude.com/docs/en/hooks#permissionrequest)
+names the agent that asks; the `Notification` about six seconds later does not.
+Without it, every prompt is recorded as the lead's, so `!` can stay after you
+answer a subagent, until the lead's next tool batch or prompt. A hook can answer
+this event through its output. This one prints nothing, so it never decides a
+permission. `dotfiles-doctor` warns if it is missing and does not fail.
 
 [`Interrupt`](https://code.claude.com/docs/en/hooks#interrupt) needs Claude Code
 2.1.335 or later. Leave it out on an older version, which skips an unknown event
@@ -225,15 +235,21 @@ What Esc does, captured with Claude Code 2.1.358:
 - `Interrupt` fires for the lead only and names no agent. Background subagents
   keep running, so their count stays.
 - Esc on a subagent's prompt sends no `Interrupt`. That agent's `PostToolBatch`
-  and `SubagentStop` follow. Its `Notification` does not name the agent, so `!`
-  is recorded as the lead's and can stay until the lead's next tool batch or prompt.
+  follows and clears its `!`, as it does when you approve or deny.
 - Esc also stops a foreground subagent, but sends no `SubagentStop` for it. The
-  count stays until your next prompt or the 20-minute expiry.
+  count stays until your next prompt or the 20-minute expiry. If you had approved
+  a tool that was still running, its `!` stays until your next prompt.
 - If you queued a message before Esc, it runs with no new `UserPromptSubmit`. The
   pane shows no working marker until that turn's first tool batch.
 
+When several agents ask, `!` stays until each of them has its answer. One agent's
+tool batch or stop never clears another's prompt, and the lead's never clears a
+subagent's.
+
 No event marks a prompt as approved, so an approved long-running tool keeps `!`
-until its batch finishes.
+until its batch finishes. If a tool was allowed before its notification and is
+still running when another agent's prompt appears, it also counts as waiting.
+An MCP question has no request event, so a subagent's is recorded as the lead's.
 
 ## tmux Session Order
 

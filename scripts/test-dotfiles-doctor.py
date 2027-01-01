@@ -98,7 +98,7 @@ class DoctorTests(unittest.TestCase):
 
     def full_hooks(self):
         events = ('UserPromptSubmit', 'PostToolBatch', 'Stop', 'StopFailure', 'SubagentStart',
-                  'SubagentStop', 'SessionStart', 'SessionEnd', 'Notification', 'Interrupt')
+                  'SubagentStop', 'SessionStart', 'SessionEnd', 'Notification', 'PermissionRequest', 'Interrupt')
         return {'hooks': {event: [{**({'matcher': 'permission_prompt|elicitation_dialog|elicitation_url_dialog'} if event == 'Notification' else {}),
                                   'hooks': [{'type': 'command', 'command': '$HOME/.claude/hooks/tmux-agent-depth.sh'}]}]
                           for event in events},
@@ -241,12 +241,15 @@ class DoctorTests(unittest.TestCase):
         config = self.full_hooks()
         self.claude_settings(config)
         self.assertIn('OK Interrupt', self.output(self.check.claude))
+        self.assertIn('OK PermissionRequest', self.output(self.check.claude))
         del config['hooks']['Interrupt']
+        del config['hooks']['PermissionRequest']
         config['hooks']['Notification'][0]['matcher'] = 'permission_prompt|elicitation_dialog'
         self.claude_settings(config)
         output = self.output(self.check.claude)
         self.assertNotIn('FAIL', output)
         self.assertIn('WARN Interrupt', output)
+        self.assertIn('WARN PermissionRequest', output)
         self.assertIn('WARN Notification', output)
 
     def test_recipe_and_installer_list_the_doctors_events(self):
