@@ -78,6 +78,7 @@ mkdir -p ~/.local/bin
 cp -a --backup=numbered tmux/tmux.conf ~/.tmux.conf
 cp -a --backup=numbered tmux/tmux-llm-status ~/.local/bin/tmux-llm-status
 cp -a --backup=numbered bin/tmux-session-to-end ~/.local/bin/tmux-session-to-end
+cp -a --backup=numbered bin/github-profile ~/.local/bin/github-profile
 export PATH="$HOME/.local/bin:$PATH"
 ```
 
@@ -92,6 +93,15 @@ agent hooks. Hooks and CLIs are separate opt-ins: install and authenticate them
 inside WSL, and use Linux home paths for their settings. Desktop notifications
 are macOS-only by default; a custom executable can be supplied through
 `TMUX_LLM_NOTIFY_CMD`. No Windows notification integration is installed here.
+
+### Optional: a second GitHub account
+
+`github-profile` does nothing until you create a profile. It needs a recent `gh`.
+Ubuntu's own package can be too old, so install `gh` inside WSL from
+[GitHub's package repository](https://github.com/cli/cli/blob/trunk/docs/install_linux.md#debian).
+Then follow [GitHub account profiles](github-profiles.md) in the Ubuntu shell. This
+setup was not run on WSL yet, so do its checklist first. It does not change Git or
+`gh` on native Windows.
 
 ## 3. Install WezTerm configuration on Windows
 
@@ -213,9 +223,9 @@ window. Preserve `~/.tmux.local.conf` and other personal files.
 
 To remove this configuration, close WezTerm, move the installed Windows
 `.config\wezterm` directory and `.wezterm.lua` aside, then restore those same
-locations from your backup directory. In WSL, remove only the three copied files
+locations from your backup directory. In WSL, remove only the four copied files
 (`~/.tmux.conf`, `~/.local/bin/tmux-llm-status`,
-`~/.local/bin/tmux-session-to-end`) and restore their numbered backups if any.
+`~/.local/bin/tmux-session-to-end`, `~/.local/bin/github-profile`) and restore their numbered backups if any.
 Existing tmux servers retain loaded settings until stopped; stop them only after
 finishing the work in their sessions. This does not require removing WSL, your
 Linux user data or either checkout.
