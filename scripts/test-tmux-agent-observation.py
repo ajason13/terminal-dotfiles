@@ -213,6 +213,90 @@ class Observations(unittest.TestCase):
         self.fire('Interrupt', agent='a')
         self.assertEqual(self.read()['state'], 'permission')
 
+    def ask(self, *agents):
+        # The order Claude Code 2.1.358 sends: a request that names its agent, then
+        # seconds later a notification that does not.
+        for agent in agents:
+            self.fire('PermissionRequest', agent=agent)
+        self.fire('Notification', notification='permission_prompt')
+
+    def test_a_request_alone_shows_nothing(self):
+        self.fire('UserPromptSubmit')
+        self.fire('PermissionRequest', agent='a')
+        self.assertEqual((self.read()['state'], self.read()['agents']), ('active', 0))
+        # A rule or another hook allowed it, so no notification came. Nothing stays behind.
+        self.fire('PostToolBatch', agent='a')
+        self.ask('')
+        self.fire('PostToolBatch')
+        self.assertEqual(self.read()['state'], 'active')
+
+    def test_a_subagents_prompt_ends_with_its_own_batch_or_stop(self):
+        for ending in ('PostToolBatch', 'SubagentStop'):
+            with self.subTest(ending):
+                self.fire('UserPromptSubmit')
+                self.fire('SubagentStart', agent='a')
+                self.fire('SubagentStart', agent='b')
+                self.ask('a')
+                self.fire('PostToolBatch')
+                self.fire(ending, agent='b')
+                self.assertEqual(self.read()['state'], 'permission')
+                self.fire(ending, agent='a')
+                self.assertEqual(self.read()['state'], 'active')
+
+    def test_queued_prompts_each_wait_for_their_own_agent(self):
+        for first, last in (('a', 'b'), ('b', 'a')):
+            self.fire('UserPromptSubmit')
+            self.ask('a', 'b')
+            self.fire('PostToolBatch', agent=first)
+            self.assertEqual(self.read()['state'], 'permission')
+            self.fire('PostToolBatch', agent=last)
+            self.assertEqual(self.read()['state'], 'active')
+        self.ask('a', 'b')
+        self.fire('PostToolBatch', agent='a')
+        # The queued prompt reaches the screen, so Claude notifies a second time.
+        self.fire('Notification', notification='permission_prompt')
+        self.fire('PostToolBatch', agent='b')
+        self.assertEqual(self.read()['state'], 'active')
+
+    def test_a_request_behind_an_open_prompt_waits_at_once(self):
+        self.fire('UserPromptSubmit')
+        self.ask('a')
+        self.fire('PermissionRequest', agent='b')
+        self.fire('PostToolBatch', agent='a')
+        self.assertEqual(self.read()['state'], 'permission')
+        self.fire('PostToolBatch', agent='b')
+        self.assertEqual(self.read()['state'], 'active')
+
+    def test_a_lead_request_survives_a_subagents_batch(self):
+        self.fire('UserPromptSubmit')
+        self.fire('SubagentStart', agent='a')
+        self.ask('')
+        self.fire('PostToolBatch', agent='a')
+        self.fire('SubagentStop', agent='a')
+        self.assertEqual(self.read()['state'], 'permission')
+        self.fire('PostToolBatch')
+        self.assertEqual(self.read()['state'], 'active')
+
+    def test_an_interrupt_ends_the_leads_prompt_but_not_a_subagents(self):
+        self.fire('UserPromptSubmit')
+        self.ask('', 'a')
+        self.fire('Interrupt')
+        self.assertEqual(self.read()['state'], 'permission')
+        self.fire('PostToolBatch', agent='a')
+        self.assertEqual(self.read()['state'], 'ended')
+
+    def test_a_finished_subagent_does_not_clear_anothers_prompt(self):
+        # Its result starts a lead turn, which looks like a prompt that you typed.
+        self.fire('UserPromptSubmit')
+        self.ask('a')
+        self.fire('UserPromptSubmit', notification='task_notification')
+        self.assertEqual(self.read()['state'], 'permission')
+        self.fire('PostToolBatch', agent='a')
+        self.assertEqual(self.read()['state'], 'active')
+        self.ask('a')
+        self.fire('UserPromptSubmit')
+        self.assertEqual(self.read()['state'], 'active')
+
     def test_a_queued_turn_reopens_after_an_interrupt(self):
         # A queued message runs after Esc without a new UserPromptSubmit.
         self.fire('UserPromptSubmit')

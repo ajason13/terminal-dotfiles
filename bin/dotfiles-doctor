@@ -24,7 +24,7 @@ TIMEOUT = 2
 INSTALL_FROM = 'from the main checkout, not a worktree'
 INTEGRATIONS = ('claude', 'codex', 'github', 'dashboard', 'checks')
 CLAUDE_EVENTS = ('UserPromptSubmit', 'PostToolBatch', 'Stop', 'StopFailure', 'SubagentStart',
-                 'SubagentStop', 'SessionStart', 'SessionEnd', 'Notification', 'Interrupt')
+                 'SubagentStop', 'SessionStart', 'SessionEnd', 'Notification', 'PermissionRequest', 'Interrupt')
 OLD_NOTIFICATION_MATCHER = 'permission_prompt|elicitation_dialog'
 NOTIFICATION_MATCHER = OLD_NOTIFICATION_MATCHER + '|elicitation_url_dialog'
 
@@ -223,6 +223,9 @@ class Doctor:
             elif event == 'Interrupt':
                 # An older Claude Code rejects this name, so its absence is not a fault.
                 self.report('WARN', event, 'not registered; Esc leaves markers behind. Claude Code 2.1.335+ only; see docs/agent-status.md')
+            elif event == 'PermissionRequest':
+                # Everything else still works, so an install from before this event is not broken.
+                self.report('WARN', event, "not registered; ! can stay after you answer a subagent's prompt. See docs/agent-status.md")
             elif event == 'Notification' and self.registered(config, event, script, OLD_NOTIFICATION_MATCHER):
                 self.report('WARN', event, 'older matcher misses elicitation_url_dialog; see docs/agent-status.md')
             else:

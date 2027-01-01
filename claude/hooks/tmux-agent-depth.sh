@@ -20,6 +20,8 @@ STATE_HOME="${TMUX_LLM_STATE_HOME:-${HOME:-}/.local/state/tmux-llm}"
 AGENT_DIR="$STATE_HOME/panes/${TMUX_PANE#%}.agents"
 BUSY_FILE="$STATE_HOME/panes/${TMUX_PANE#%}.busy"
 NEEDS_FILE="$STATE_HOME/panes/${TMUX_PANE#%}.needs"
+# One file per agent with an unanswered permission request, for the same reason as AGENT_DIR.
+ASK_DIR="$STATE_HOME/panes/${TMUX_PANE#%}.asks"
 
 # The reader ages the marker out, so write the time rather than just touching the
 # file: a crash, or Esc without the Interrupt hook, sends no closing event.
@@ -28,14 +30,31 @@ mark_busy() {
   printf '%s' "$(date +%s)" > "$BUSY_FILE" 2>/dev/null || true
 }
 
-# The file holds the id of the agent whose prompt it is (empty for the lead), so one
-# subagent's tool batch cannot clear another's prompt during a fan-out.
+has_asks() { [[ -n "$(ls -A "$ASK_DIR" 2>/dev/null)" ]]; }
+
+record_ask() {
+  mkdir -p "$ASK_DIR" 2>/dev/null || return 0
+  { : > "$ASK_DIR/$asker"; } 2>/dev/null || true
+}
+
+# The first line says whose prompt it is, so one subagent's tool batch cannot clear
+# another's: an agent id, empty for the lead, or * for every agent in ASK_DIR.
 clear_needs_if_mine() {
   local owner=''
+  rm -f "$ASK_DIR/$asker" 2>/dev/null || true
   [[ -f "$NEEDS_FILE" ]] || return 0
   read -r owner < "$NEEDS_FILE" 2>/dev/null || true
-  [[ "$owner" == "$subagent" ]] && rm -f "$NEEDS_FILE" 2>/dev/null
+  if [[ "$owner" == '*' ]]; then
+    has_asks || rm -f "$NEEDS_FILE" 2>/dev/null
+  elif [[ "$owner" == "$subagent" ]]; then
+    rm -f "$NEEDS_FILE" 2>/dev/null
+  fi
   return 0
+}
+
+clear_needs() {
+  rm -rf "$ASK_DIR" 2>/dev/null || true
+  rm -f "$NEEDS_FILE" 2>/dev/null || true
 }
 
 # A prompt parks its turn silently in whatever pane it is in, so say so outside tmux
@@ -66,7 +85,10 @@ mark_handback() {
   [[ -n "$question" ]] || return 0
   mkdir -p "${NEEDS_FILE%/*}" 2>/dev/null || return 0
   # Empty owner line marks it as the lead's, so the lead's next tool batch clears it.
-  printf '\n%s\n' "$question" > "$NEEDS_FILE" 2>/dev/null || true
+  # A subagent's open prompt must survive that, so then the lead joins the askers.
+  local owner=''
+  if has_asks; then record_ask; owner='*'; fi
+  printf '%s\n%s\n' "$owner" "$question" > "$NEEDS_FILE" 2>/dev/null || true
   where="$(tmux display-message -p -t "$TMUX_PANE" '#{session_name} › #{window_name}' 2>/dev/null || true)"
   notify "Your turn · ${where:-pane $TMUX_PANE}" "$question"
 }
@@ -80,7 +102,7 @@ payload="$(cat 2>/dev/null || true)"
 event="" agent="" source="" subagent="" ntype="" message="" session="" prompt=""
 IFS=$'\x1f' read -r event agent source subagent ntype message session prompt < <(
   printf '%s' "$payload" | jq -r \
-    '[(.hook_event_name // ""), (.agent_id // .subagent_id // .tool_use_id // ""), (.source // ""), (.agent_id // .subagent_id // ""), (.notification_type // ""), ((.message // "") | gsub("[\n\u001f]"; " ")), ((.session_id // "", .prompt_id // "") | if type == "string" and test("^[A-Za-z0-9_-]+$") then . else "" end)] | join("\u001f")' \
+    '[(.hook_event_name // ""), (.agent_id // .subagent_id // .tool_use_id // ""), (.source // ""), (.agent_id // .subagent_id // ""), (.notification_type // (if .hook_event_name == "UserPromptSubmit" and ((.prompt | strings) // "" | startswith("<task-notification>")) then "task_notification" else "" end)), ((.message // "") | gsub("[\n\u001f]"; " ")), ((.session_id // "", .prompt_id // "") | if type == "string" and test("^[A-Za-z0-9_-]+$") then . else "" end)] | join("\u001f")' \
     2>/dev/null || true
 )
 
@@ -116,6 +138,9 @@ fi
 # Ids are opaque upstream values that become filenames, so keep only characters
 # that cannot escape the directory.
 agent="$(printf '%s' "$agent" | tr -cd 'A-Za-z0-9_-')"
+# The + cannot occur in a cleaned id, so no subagent can take the lead's name.
+asker="$(printf '%s' "$subagent" | tr -cd 'A-Za-z0-9_-')"
+asker="${asker:-+lead}"
 
 case "$event" in
   SubagentStart)
@@ -126,16 +151,24 @@ case "$event" in
   SubagentStop)
     [[ -n "$agent" ]] || exit 0
     rm -f "$AGENT_DIR/$agent" 2>/dev/null || true
+    [[ -z "$subagent" ]] || clear_needs_if_mine
     ;;
   UserPromptSubmit)
     mark_busy
-    rm -f "$NEEDS_FILE" 2>/dev/null || true
+    # A finished subagent's result also arrives as a prompt, but you typed nothing, so
+    # another subagent's prompt can still be open.
+    if [[ "$ntype" == task_notification ]]; then clear_needs_if_mine; else clear_needs; fi
     ;;
   PostToolBatch)
     # Heartbeat. Without it a turn longer than the reader's freshness window
     # would age out mid-work and drop back to the idle marker.
     mark_busy
     clear_needs_if_mine
+    ;;
+  PermissionRequest)
+    # Output here can answer the prompt, so only record who asked. A rule can still
+    # allow the call, so the notification, not this event, marks the pane.
+    record_ask
     ;;
   Notification)
     # Only prompts that park the turn count; idle_prompt fires for every finished session.
@@ -144,7 +177,13 @@ case "$event" in
         # Only a newly parked pane notifies, so a burst of prompts raises one alert.
         fresh=1; [[ -f "$NEEDS_FILE" ]] && fresh=0
         mkdir -p "${NEEDS_FILE%/*}" 2>/dev/null || exit 0
-        printf '%s\n' "$subagent" > "$NEEDS_FILE" 2>/dev/null || true
+        owner="$subagent"
+        if has_asks; then
+          # Only a permission prompt sends a request first; anything else joins here.
+          [[ "$ntype" == permission_prompt ]] || record_ask
+          owner='*'
+        fi
+        printf '%s\n' "$owner" > "$NEEDS_FILE" 2>/dev/null || true
         if (( fresh )); then
           where="$(tmux display-message -p -t "$TMUX_PANE" '#{session_name} › #{window_name}' 2>/dev/null || true)"
           notify "Claude needs you · ${where:-pane $TMUX_PANE}" "${message:-Waiting on a prompt}"
@@ -164,18 +203,19 @@ case "$event" in
     # would strand a busy pane at idle forever, since surviving agents only
     # ever fire SubagentStop.
     # No prompt survives a restart, so .needs goes on every source.
-    rm -f "$NEEDS_FILE" 2>/dev/null || true
+    clear_needs
     case "$source" in
       compact | resume) ;;
       *)
         rm -rf "$AGENT_DIR" 2>/dev/null || true
-        rm -f "$BUSY_FILE" "$NEEDS_FILE" 2>/dev/null || true
+        rm -f "$BUSY_FILE" 2>/dev/null || true
         ;;
     esac
     ;;
   SessionEnd)
     rm -rf "$AGENT_DIR" 2>/dev/null || true
-    rm -f "$BUSY_FILE" "$NEEDS_FILE" 2>/dev/null || true
+    rm -f "$BUSY_FILE" 2>/dev/null || true
+    clear_needs
     ;;
 esac
 

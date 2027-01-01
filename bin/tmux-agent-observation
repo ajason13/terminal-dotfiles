@@ -30,7 +30,7 @@ TOKEN = re.compile(r'^[a-f0-9]{32}$')
 OPAQUE = re.compile(r'^[A-Za-z0-9_-]{1,256}$')
 PANE = re.compile(r'^%[0-9]{1,10}$')
 EVENTS = {'SessionStart', 'SessionEnd', 'UserPromptSubmit', 'PostToolBatch',
-          'Stop', 'StopFailure', 'SubagentStart', 'SubagentStop', 'Notification', 'Interrupt'}
+          'Stop', 'StopFailure', 'SubagentStart', 'SubagentStop', 'PermissionRequest', 'Notification', 'Interrupt'}
 
 WAITS = {'permission_prompt': 'permission', 'elicitation_dialog': 'question',
          'elicitation_url_dialog': 'question'}
@@ -342,13 +342,14 @@ def valid(record):
             or not isinstance(record['facts'], dict) or len(record['facts']) > MAX_FACTS):
         return False
     for key, fact in record['facts'].items():
-        if not re.fullmatch(r'lead|end|(?:wait|agent|interrupted):[a-f0-9]{64}', key):
+        if not re.fullmatch(r'lead|end|(?:wait|ask|agent|interrupted):[a-f0-9]{64}', key):
             return False
         if (not isinstance(fact, dict) or set(fact) != {'kind', 'at'}
-                or fact['kind'] not in {'active', 'permission', 'question', 'ended'}
+                or fact['kind'] not in {'active', 'asked', 'permission', 'question', 'ended'}
                 or type(fact['at']) is not int or not 0 < fact['at'] <= record['order']):
             return False
         expected = ('active' if key == 'lead' or key.startswith('agent:') else
+                    'asked' if key.startswith('ask:') else
                     'ended' if key == 'end' or key.startswith('interrupted:') else None)
         if (expected and fact['kind'] != expected) or (expected is None and fact['kind'] not in {'permission', 'question'}):
             return False
@@ -409,6 +410,8 @@ def reduce_event(record, event, agent, ntype, now, prompt=''):
     facts = current(record['facts'], now)
     owner = digest(agent or 'lead')
     wait = 'wait:' + owner
+    ask = 'ask:' + owner
+    prompts = [key for key in facts if key.startswith('wait:') and facts[key]['kind'] == 'permission']
     child = 'agent:' + owner
     interrupted = [key for key in facts if key.startswith('interrupted:')]
     fact = lambda kind: {'kind': kind, 'at': now}
@@ -418,7 +421,11 @@ def reduce_event(record, event, agent, ntype, now, prompt=''):
         facts = {}
         record['closed'] = True
     elif event == 'UserPromptSubmit' and not agent:
-        facts = {'lead': fact('active')}
+        # A finished subagent's result also arrives as a prompt, but the user typed nothing,
+        # so another subagent's prompt can still be open.
+        kept = {key: value for key, value in facts.items() if key.startswith(('wait:', 'ask:'))
+                and key not in {wait, ask}} if ntype == 'task_notification' else {}
+        facts = {**kept, 'lead': fact('active')}
     elif event == 'PostToolBatch':
         if agent and child in facts:
             facts[child] = fact('active')
@@ -427,11 +434,23 @@ def reduce_event(record, event, agent, ntype, now, prompt=''):
             for key in interrupted:
                 del facts[key]
         facts.pop(wait, None)
+        facts.pop(ask, None)
     elif event == 'SubagentStart' and agent and 'lead' in facts:
         facts[child] = fact('active')
     elif event == 'SubagentStop' and agent:
-        facts.pop(child, None)
-        facts.pop(wait, None)
+        for key in (child, wait, ask):
+            facts.pop(key, None)
+    elif event == 'PermissionRequest':
+        # It names its agent, but a rule can still allow it: only a notification, or a
+        # prompt that is already open in front of it, makes it a wait.
+        facts[wait if prompts else ask] = fact('permission' if prompts else 'asked')
+    elif event == 'Notification' and ntype == 'permission_prompt' and not agent:
+        # It never says whose prompt it is. Without a recorded request, assume the lead's.
+        asks = [key for key in facts if key.startswith('ask:')]
+        for key in asks:
+            del facts[key]
+        for key in prompts + ['wait:' + key[len('ask:'):] for key in asks] or [wait]:
+            facts[key] = fact('permission')
     elif event == 'Notification' and ntype in WAITS:
         # A parked lead can be observed even if an earlier active heartbeat expired.
         # A subagent must already belong to this observed generation/turn.
@@ -443,6 +462,7 @@ def reduce_event(record, event, agent, ntype, now, prompt=''):
                 facts.pop(key, None)
             facts['interrupted:' + digest(prompt) if event == 'Interrupt' else 'end'] = fact('ended')
         facts.pop(wait, None)
+        facts.pop(ask, None)
         if event == 'Stop' and not agent and ntype == 'closing_question':
             facts[wait] = fact('question')
     if len(facts) > MAX_FACTS:

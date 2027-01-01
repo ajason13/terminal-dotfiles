@@ -121,21 +121,23 @@ evidence, which is never labelled authoritative.
 | --- | --- |
 | SessionStart | new generation, no assertion of active/idle; all old facts discarded |
 | Lead UserPromptSubmit | opens active lead turn, clears prior facts |
+| Lead UserPromptSubmit, a subagent's result | the same, but keeps the waits and requests of subagents; the hook sends a flag, never the text |
 | PostToolBatch | renews only an already fresh lead/known child and clears that agent's wait; can reopen an interrupted lead turn (below) |
 | SubagentStart/Stop | adds/removes a known turn's hashed child fact; cannot end lead |
-| Notification `permission_prompt` | explicit permission wait |
+| PermissionRequest | records which agent asks; not a wait until the notification, unless a permission prompt is already open |
+| Notification `permission_prompt` | explicit permission wait for each agent with a recorded request, or for the lead if there is none |
 | Notification `elicitation_dialog` or `elicitation_url_dialog` | distinct input/question wait, no broader question detection claim |
 | Lead Stop, last paragraph ends in `?` | turn ended plus a question wait; the hook sends a flag, never the text |
 | Other lead Stop/StopFailure | observed turn ended; not success; surviving child work/waits keep precedence |
 | Lead Interrupt | observed turn ended, clears the lead's wait; child work keeps precedence |
 | SessionEnd | closed generation; later events cannot reopen it without SessionStart |
 
-Active, subagent and turn-end facts expire at age **20 minutes**; exactly 20
+Active, subagent, request and turn-end facts expire at age **20 minutes**; exactly 20
 minutes is expired. Each fact has its own event time: another agent's heartbeat
 cannot renew an orphan child. A permission or question wait has no age limit,
 because a prompt can wait all night. It lasts until its own agent's next tool
-batch or stop, an interrupt, a new prompt, a session start or end, or the end of
-its process. Without the `Interrupt` hook, a wait that you interrupt stays until
+batch or stop, a new prompt, a session start or end, or the end of its process.
+An interrupt ends only the lead's own wait. Without the `Interrupt` hook, a wait that you interrupt stays until
 your next prompt in the pane. Future event times, invalid records
 and unverifiable identities are rejected. Heartbeats cannot reopen expired or
 ended turns, with one exception. A message queued before Esc runs with no new

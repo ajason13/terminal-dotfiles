@@ -238,6 +238,7 @@ print_hooks_notice() {
   printf '  SessionEnd         -> ~/.claude/hooks/tmux-agent-depth.sh\n'
   printf '  Notification       -> ~/.claude/hooks/tmux-agent-depth.sh\n'
   printf '    matcher: permission_prompt|elicitation_dialog|elicitation_url_dialog\n'
+  printf '  PermissionRequest  -> ~/.claude/hooks/tmux-agent-depth.sh\n'
   printf '  Interrupt          -> ~/.claude/hooks/tmux-agent-depth.sh\n'
   printf '    Claude Code 2.1.335 or later only; an older one warns at startup and skips it\n'
   printf 'Complete activity-hook registration recipe: README.md#registering-the-hooks\n'
