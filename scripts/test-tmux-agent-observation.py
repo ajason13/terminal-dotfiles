@@ -285,6 +285,18 @@ class Observations(unittest.TestCase):
         self.fire('PostToolBatch', agent='a')
         self.assertEqual(self.read()['state'], 'ended')
 
+    def test_a_finished_subagent_does_not_clear_anothers_prompt(self):
+        # Its result starts a lead turn, which looks like a prompt that you typed.
+        self.fire('UserPromptSubmit')
+        self.ask('a')
+        self.fire('UserPromptSubmit', notification='task_notification')
+        self.assertEqual(self.read()['state'], 'permission')
+        self.fire('PostToolBatch', agent='a')
+        self.assertEqual(self.read()['state'], 'active')
+        self.ask('a')
+        self.fire('UserPromptSubmit')
+        self.assertEqual(self.read()['state'], 'active')
+
     def test_a_queued_turn_reopens_after_an_interrupt(self):
         # A queued message runs after Esc without a new UserPromptSubmit.
         self.fire('UserPromptSubmit')

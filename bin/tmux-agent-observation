@@ -421,7 +421,11 @@ def reduce_event(record, event, agent, ntype, now, prompt=''):
         facts = {}
         record['closed'] = True
     elif event == 'UserPromptSubmit' and not agent:
-        facts = {'lead': fact('active')}
+        # A finished subagent's result also arrives as a prompt, but the user typed nothing,
+        # so another subagent's prompt can still be open.
+        kept = {key: value for key, value in facts.items() if key.startswith(('wait:', 'ask:'))
+                and key not in {wait, ask}} if ntype == 'task_notification' else {}
+        facts = {**kept, 'lead': fact('active')}
     elif event == 'PostToolBatch':
         if agent and child in facts:
             facts[child] = fact('active')

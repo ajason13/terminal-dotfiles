@@ -121,6 +121,7 @@ evidence, which is never labelled authoritative.
 | --- | --- |
 | SessionStart | new generation, no assertion of active/idle; all old facts discarded |
 | Lead UserPromptSubmit | opens active lead turn, clears prior facts |
+| Lead UserPromptSubmit, a subagent's result | the same, but keeps the waits and requests of subagents; the hook sends a flag, never the text |
 | PostToolBatch | renews only an already fresh lead/known child and clears that agent's wait; can reopen an interrupted lead turn (below) |
 | SubagentStart/Stop | adds/removes a known turn's hashed child fact; cannot end lead |
 | PermissionRequest | records which agent asks; not a wait until the notification, unless a permission prompt is already open |

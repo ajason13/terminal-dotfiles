@@ -279,6 +279,11 @@ fire_with_source SessionStart resume
 check "resume clears a stale prompt" "clear" "$(needs_state)"
 
 # --- a permission request names its agent; the notification after it does not ---
+fire_prompt() {  # prompt text
+  jq -nc --arg p "$1" '{hook_event_name:"UserPromptSubmit",prompt:$p}' | TMUX_PANE=%9 "$hook"
+}
+# What Claude Code 2.1.358 sends when a background subagent finishes.
+fire_task_result() { fire_prompt $'<task-notification>\n<status>completed</status>'; }
 fire_lead UserPromptSubmit
 fire PermissionRequest a1
 check "a request alone does not mark blocked" "clear" "$(needs_state)"
@@ -328,6 +333,15 @@ fire PostToolBatch a1
 check "a question behind a subagent's prompt keeps blocked" "blocked" "$(needs_state)"
 fire_lead PostToolBatch
 check "answering that question clears blocked" "clear" "$(needs_state)"
+fire PermissionRequest a1
+fire_notification permission_prompt
+fire_task_result
+check "a finished subagent keeps another's prompt" "blocked" "$(needs_state)"
+fire_prompt 'What is a <task-notification>?'
+check "a typed prompt with text clears a subagent's prompt" "clear" "$(needs_state)"
+fire_notification permission_prompt
+fire_task_result
+check "without a request, a task result clears as before" "clear" "$(needs_state)"
 fire PermissionRequest a1
 fire_notification permission_prompt
 fire_lead UserPromptSubmit
@@ -437,6 +451,12 @@ printf '{"hook_event_name":"PermissionRequest","agent_id":"sub1","tool_name":"Ba
 check "a request reaches the helper with its agent, never its input" \
   "observe --event PermissionRequest --session  --agent sub1 --notification  --prompt " "$(helper_args)"
 
+fire_task_result
+check "a task result reaches the helper as a flag only" \
+  "observe --event UserPromptSubmit --session  --agent  --notification task_notification --prompt " "$(helper_args)"
+fire_prompt 'Ship it'
+check "a typed prompt sends no flag" \
+  "observe --event UserPromptSubmit --session  --agent  --notification  --prompt " "$(helper_args)"
 printf '{"hook_event_name":"Interrupt","prompt_id":"p-1"}' | TMUX_PANE=%9 "$hook"
 check "an interrupt tells the helper which prompt it ended" \
   "observe --event Interrupt --session  --agent  --notification  --prompt p-1" "$(helper_args)"

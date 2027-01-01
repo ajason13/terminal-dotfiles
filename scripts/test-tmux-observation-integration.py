@@ -141,8 +141,8 @@ if(normalized.sessions[0].status!==expected) throw Error('dashboard parity');'''
                     parity('permission' if wait == 'permission_prompt' else 'question')
                 fire('Interrupt', source='user', reason='permission_denied' if wait else 'stop', via='terminal')
                 parity('ended')
-            # A subagent's prompt: only the request names the agent. Another subagent
-            # must not clear it.
+            # A subagent's prompt: only the request names the agent. Another subagent's
+            # result starts a lead turn, and must not hide the prompt.
             fire('UserPromptSubmit')
             fire('SubagentStart', agent_id='a')
             fire('PermissionRequest', agent_id='a', tool_name='Bash', tool_input={'command': 'DO NOT STORE THIS'})
@@ -150,6 +150,7 @@ if(normalized.sessions[0].status!==expected) throw Error('dashboard parity');'''
             fire('Notification', notification_type='permission_prompt')
             parity('permission')
             fire('PostToolBatch', agent_id='b')
+            fire('UserPromptSubmit', prompt='<task-notification>DO NOT STORE THIS')
             parity('permission')
             fire('PostToolBatch', agent_id='a')
             parity('active')

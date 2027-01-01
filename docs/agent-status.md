@@ -244,7 +244,11 @@ What Esc does, captured with Claude Code 2.1.358:
 
 When several agents ask, `!` stays until each of them has its answer. One agent's
 tool batch or stop never clears another's prompt, and the lead's never clears a
-subagent's.
+subagent's. A prompt that you type clears them all.
+
+When a background subagent finishes, Claude Code sends its result to the lead as a
+`UserPromptSubmit` whose text starts with `<task-notification>`. You typed nothing,
+so that one keeps the `!` of the other subagents.
 
 No event marks a prompt as approved, so an approved long-running tool keeps `!`
 until its batch finishes. If a tool was allowed before its notification and is

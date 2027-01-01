@@ -102,7 +102,7 @@ payload="$(cat 2>/dev/null || true)"
 event="" agent="" source="" subagent="" ntype="" message="" session="" prompt=""
 IFS=$'\x1f' read -r event agent source subagent ntype message session prompt < <(
   printf '%s' "$payload" | jq -r \
-    '[(.hook_event_name // ""), (.agent_id // .subagent_id // .tool_use_id // ""), (.source // ""), (.agent_id // .subagent_id // ""), (.notification_type // ""), ((.message // "") | gsub("[\n\u001f]"; " ")), ((.session_id // "", .prompt_id // "") | if type == "string" and test("^[A-Za-z0-9_-]+$") then . else "" end)] | join("\u001f")' \
+    '[(.hook_event_name // ""), (.agent_id // .subagent_id // .tool_use_id // ""), (.source // ""), (.agent_id // .subagent_id // ""), (.notification_type // (if .hook_event_name == "UserPromptSubmit" and ((.prompt | strings) // "" | startswith("<task-notification>")) then "task_notification" else "" end)), ((.message // "") | gsub("[\n\u001f]"; " ")), ((.session_id // "", .prompt_id // "") | if type == "string" and test("^[A-Za-z0-9_-]+$") then . else "" end)] | join("\u001f")' \
     2>/dev/null || true
 )
 
@@ -155,7 +155,9 @@ case "$event" in
     ;;
   UserPromptSubmit)
     mark_busy
-    clear_needs
+    # A finished subagent's result also arrives as a prompt, but you typed nothing, so
+    # another subagent's prompt can still be open.
+    if [[ "$ntype" == task_notification ]]; then clear_needs_if_mine; else clear_needs; fi
     ;;
   PostToolBatch)
     # Heartbeat. Without it a turn longer than the reader's freshness window
