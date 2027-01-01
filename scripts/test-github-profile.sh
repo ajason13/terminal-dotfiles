@@ -2,6 +2,16 @@
 # The fake gh copies the real fallback: a lookup without --user, or with an empty one, can return the default account's token.
 set -euo pipefail
 
+# The two parts share nothing, so they run at the same time.
+if [[ $# -eq 0 ]]; then
+  status=0
+  "$BASH" "$0" run & run_part=$!
+  "$BASH" "$0" bind & bind_part=$!
+  wait "$run_part" || status=1
+  wait "$bind_part" || status=1
+  exit "$status"
+fi
+
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 tmp="$(cd "$(mktemp -d)" && pwd -P)"
 trap 'rm -rf "$tmp"' EXIT
@@ -224,5 +234,171 @@ reset_state
 
 }
 
-run_tests
-echo "github-profile: selects one account and never falls back"
+# --- bind and unbind -------------------------------------------------------
+bind_tests() {
+# shellcheck disable=SC2329  # called through try and unchanged
+bind() { "$profile" bind personal --apply "$@"; }
+bound_repo() { new_repo "$1"; try 0 bind; }
+
+# Without --apply nothing changes. bind, then unbind, restores the file.
+new_repo cycle
+git config core.pager cat
+cp .git/config "$tmp/config.before"
+try 0 "$profile" bind personal
+says 'Nothing changed'
+cmp -s .git/config "$tmp/config.before" || die 'bind without --apply changed the config'
+chmod 640 .git/config
+try 0 bind
+equal PERSONAL-SECRET "$(login)" 'a bound repository uses the profile'
+equal PERSONAL-SECRET "$(login . https://gist.github.com/1.git)" 'a bound repository covers gists'
+[[ -n "$(find .git/config -perm 640)" ]] || die 'bind changed the file mode'
+! grep -Eq 'SECRET|octo-personal' .git/config || die 'the binding stores a token or a user'
+try 0 bind
+says 'Already bound'
+try 1 "$profile" bind other --apply
+says 'run unbind first'
+rm "$profiles"
+try 0 "$profile" unbind
+says 'Nothing changed'
+equal stopped "$(login)" 'a bound repository without a profile file'
+try 0 "$profile" unbind --apply
+cmp -s .git/config "$tmp/config.before" || die "unbind left something: $(diff .git/config "$tmp/config.before")"
+equal WORK-SECRET "$(login)" 'an unbound repository uses the default account again'
+try 1 "$profile" unbind --apply
+reset_state
+
+# A bound repository never falls back.
+bound_repo closed
+rm "$FAKE/users/octo-personal"
+equal stopped "$(login)" 'a bound repository with a lost login'
+reset_state
+rm "$profile"
+equal stopped "$(login)" 'a bound repository without the script'
+ln -s "$repo_root/bin/github-profile" "$profile"
+no_askpass 'bound repository'
+
+# run and bind together.
+bound_repo both
+equal OTHER-SECRET "$("$profile" run other -- bash -c login)" 'run wins over a binding'
+new_repo nested
+try 0 "$profile" run other -- "$profile" bind personal --apply
+equal PERSONAL-SECRET "$(login)" 'bind inside the run of another alias'
+
+# unbind must not remove a helper list that changed later.
+git config --add credential.https://github.com.helper ''
+unchanged "$profile" unbind --apply
+says 'changed after bind'
+
+# Refusals leave the config as it is.
+new_repo refusals
+git remote set-url origin git@github.com:octo/example.git; unchanged bind; says 'does not use HTTPS'
+git remote set-url origin https://example.com/octo/example.git; unchanged bind; says 'no remote'
+git remote set-url origin https://octo-work@github.com/octo/example.git; unchanged bind; says 'user name or password'
+git remote set-url origin https://x:URL-SECRET@github.com/octo/example.git; unchanged bind; says 'password'
+git remote set-url origin https://github.com/octo/example.git
+git remote set-url --push origin git@github.com:octo/example.git; unchanged bind; says 'does not use HTTPS'
+new_repo refusals
+git config credential.helper store; unchanged bind; says 'already sets a credential helper'
+git config --unset credential.helper
+printf '[credential]\n\thelper = store\n' > .git/extra
+git config include.path extra; unchanged bind; says 'already sets a credential helper'
+git config --unset include.path
+git config http.extraHeader 'Authorization: HEADER-SECRET'; unchanged bind; says extraHeader
+git config --unset http.extraHeader
+global 'url.git@github.com:.insteadOf' https://github.com/; unchanged bind; says 'URL rewrite'
+reset_state
+global http.extraHeader 'Authorization: HEADER-SECRET'; unchanged bind; says extraHeader
+reset_state
+echo 'default login x password NETRC-SECRET' > "$HOME/.netrc"; unchanged bind; says .netrc
+reset_state
+rm "$FAKE/users/octo-personal"; unchanged bind; says 'no stored login'
+reset_state
+mv .git/config .git/real; ln -s real .git/config; try 1 bind; says 'not a regular file'
+rm .git/config; mv .git/real .git/config
+cd "$tmp"; try 1 bind; says 'not in a Git repository'
+
+# A lock of another process is never changed or removed.
+new_repo locked
+echo held > .git/config.lock
+try 1 bind
+says 'cannot lock'
+equal held "$(cat .git/config.lock)" 'the lock of another process'
+
+# Interrupted before the rename, and after it. The second case also changes the config in between.
+mkdir "$tmp/term-mv"
+cat > "$tmp/term-mv/mv" <<'FAKE_MV'
+#!/usr/bin/env bash
+[[ "$TERM_AT" == after ]] && /bin/mv "$@" && git config test.between kept
+kill -TERM $PPID
+[[ "$TERM_AT" == after ]]
+FAKE_MV
+chmod +x "$tmp/term-mv/mv"
+new_repo interrupted
+cp .git/config "$tmp/config.before"
+try 143 env TERM_AT=before PATH="$tmp/term-mv:$PATH" "$profile" bind personal --apply
+cmp -s .git/config "$tmp/config.before" || die 'an interrupted bind changed the config'
+[[ ! -e .git/config.lock ]] || die 'an interrupted bind left its lock'
+try 143 env TERM_AT=after PATH="$tmp/term-mv:$PATH" "$profile" bind personal --apply
+says 'removed again'
+equal WORK-SECRET "$(login)" 'an interrupted bind leaves no binding'
+equal kept "$(git config test.between)" 'a change made during bind'
+[[ ! -e .git/config.lock ]] || die 'the recovery left its lock'
+
+# Worktrees.
+bound_repo trees
+git worktree add -q "$tmp/trees-linked"
+equal PERSONAL-SECRET "$(login "$tmp/trees-linked")" 'a linked worktree uses the binding'
+try 0 "$profile" unbind --apply
+(cd "$tmp/trees-linked" && try 0 "$profile" bind personal --apply) || exit 1
+equal PERSONAL-SECRET "$(login)" 'bind from a linked worktree'
+try 0 "$profile" unbind --apply
+git config extensions.worktreeConfig true
+for scope in https://github.com https://github.com/octo; do
+  git -C "$tmp/trees-linked" config --worktree "credential.$scope.helper" ''
+  git -C "$tmp/trees-linked" config --worktree --add "credential.$scope.helper" "$tmp/fake-bin/default-helper"
+  try 1 bind
+  says "wins in $tmp/trees-linked"
+  says 'removed again'
+  equal WORK-SECRET "$(login)" 'bind removes a binding that is not effective everywhere'
+  # An inherited GIT_DIR must not hide the linked worktree.
+  try 1 env GIT_DIR="$PWD/.git" "$profile" bind personal --apply
+  says "wins in $tmp/trees-linked"
+  git -C "$tmp/trees-linked" config --worktree --unset-all "credential.$scope.helper"
+done
+git -C "$tmp/trees-linked" config --worktree http.extraHeader 'Authorization: HEADER-SECRET'
+unchanged bind
+says extraHeader
+rm -rf "$tmp/trees-linked"
+try 0 bind
+says 'skipped a deleted worktree'
+
+# Submodules are named, because the binding does not cover them.
+new_repo modules
+git config --file .gitmodules submodule.lib.path 'vendor/lib dir'
+try 0 "$profile" bind personal
+says 'does NOT cover submodule: vendor/lib dir'
+
+# The commit author is separate from the login.
+new_repo author
+try 0 bind
+equal global@example.com "$(git config user.email)" 'bind leaves the author'
+try 1 bind --author
+try 0 "$profile" unbind --apply
+try 0 bind --author
+equal 'Octo Personal <octo-personal@example.com>' "$(git log -1 --format='%an <%ae>' "$(git commit-tree -m x 'HEAD^{tree}')")" 'the bound author'
+git config user.email later@example.com
+try 0 "$profile" unbind --apply
+says 'user.email changed after bind'
+equal Global "$(git config user.name)" 'unbind removes the author name'
+equal later@example.com "$(git config user.email)" 'unbind keeps a later author email'
+try 1 bind --author
+says 'already sets user.name or user.email'
+new_repo author
+try 2 "$profile" bind other --author --apply
+says 'needs name and email'
+
+no_askpass 'bind'
+}
+
+case "$1" in run | bind) "${1}_tests" ;; *) die "unknown part: $1" ;; esac
+echo "github-profile $1: selects one account and never falls back"

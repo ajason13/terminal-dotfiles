@@ -13,8 +13,11 @@ usage() {
 Usage:
   github-profile check <alias> [--online]
   github-profile run <alias> -- <command> [args]
+  github-profile bind <alias> [--author] [--apply]
+  github-profile unbind [--apply]
 
-Profiles live in ~/.config/github-profile/profiles.
+Profiles live in ~/.config/github-profile/profiles. bind and unbind change
+only the current repository, and only with --apply.
 
 Exit status: 0 good, 1 a check failed, 2 bad usage or an invalid profile.
 USAGE
@@ -234,12 +237,253 @@ cmd_credential() { # alias, operation. Git runs this; a nonzero exit becomes qui
   printf 'username=%s\npassword=%s\n' "$user" "$token"
 }
 
+# --- bind, unbind -----------------------------------------------------------
+
+held_lock=
+unverified=false
+
+clear_git_environment() {
+  local name
+  # An inherited GIT_DIR would make every worktree check read the same repository.
+  for name in $(git rev-parse --local-env-vars); do unset "$name"; done
+  git rev-parse --git-dir >/dev/null 2>&1 || fail 'not in a Git repository'
+  config_file="$(git rev-parse --git-path config)"
+  [[ -f "$config_file" && ! -L "$config_file" ]] || fail "$config_file is not a regular file"
+}
+
+# Git refuses to write while <config>.lock exists, so our whole edit becomes one rename.
+lock_config() {
+  trap '' INT TERM HUP
+  if (set -C; : > "$config_file.lock") 2>/dev/null; then held_lock="$config_file.lock"; fi
+  trap 'exit 130' INT
+  trap 'exit 143' TERM HUP
+  [[ -n "$held_lock" ]] || return 1
+  cp -p "$config_file" "$held_lock"
+}
+
+locked_or_fail() {
+  lock_config || fail "cannot lock the config. If no Git command is running, delete $config_file.lock"
+}
+
+commit_config() {
+  mv -f "$held_lock" "$config_file"
+  held_lock=
+}
+
+edit() { git config --file "$held_lock" "$@"; }
+
+is_our_binding() { # file; uses recorded_alias and recorded_host
+  local name
+  set_hosts "$recorded_host"
+  for name in "${hosts[@]}"; do
+    # The final "x" keeps trailing empty entries, which $() would drop.
+    [[ "$(git config --file "$1" --get-all "credential.https://$name.helper" 2>/dev/null; echo x)" == \
+      $'\n'"$(helper_for "$recorded_alias")"$'\n'x ]] || return 1
+  done
+}
+
+read_record() {
+  recorded_alias="$(git config --file "$config_file" --get github-profile.alias 2>/dev/null)" || recorded_alias=
+  recorded_host="$(git config --file "$config_file" --get github-profile.host 2>/dev/null)" || recorded_host=
+  [[ -n "$recorded_alias" ]] || return 1
+  if ! valid_name "$recorded_alias" || ! valid_host "$recorded_host"; then
+    fail "the binding record in $config_file is damaged"
+  fi
+}
+
+remove_binding() { # the caller holds the lock
+  local name key recorded
+  is_our_binding "$held_lock" || return 1
+  for name in "${hosts[@]}"; do edit --unset-all "credential.https://$name.helper"; done
+  for key in name email; do
+    recorded="$(edit --get "github-profile.author$key" 2>/dev/null)" || continue
+    if [[ "$(edit --get-all "user.$key" 2>/dev/null)" == "$recorded" ]]; then
+      edit --unset "user.$key"
+    else
+      say "user.$key changed after bind, so it stays"
+    fi
+  done
+  edit --remove-section github-profile
+  commit_config
+}
+
+# Also runs when bind is interrupted. An unverified binding must not stay.
+cleanup() {
+  local status=$? tries=0
+  trap - EXIT
+  trap '' INT TERM HUP
+  set +e
+  [[ -z "$held_lock" ]] || rm -f "$held_lock"
+  held_lock=
+  if "$unverified" && read_record && is_our_binding "$config_file"; then
+    until lock_config || (( ++tries >= 5 )); do sleep 1; done
+    trap '' INT TERM HUP
+    if [[ -n "$held_lock" ]] && remove_binding; then
+      say 'the binding was removed again'
+    else
+      [[ -z "$held_lock" ]] || rm -f "$held_lock"
+      say 'could not remove the unverified binding; run: github-profile unbind --apply'
+    fi
+  fi
+  exit "$status"
+}
+
+list_worktrees() {
+  local line path='' skip=false
+  worktrees=()
+  while IFS= read -r line; do
+    case "$line" in
+      'worktree '*) path="${line#worktree }" ;;
+      prunable*) skip=true ;;
+      '')
+        if "$skip"; then say "skipped a deleted worktree: $path"; else worktrees+=("$path"); fi
+        skip=false ;;
+    esac
+  done < <(git worktree list --porcelain)
+  (( ${#worktrees[@]} > 0 )) || fail 'cannot list the worktrees'
+}
+
+remote_urls() { # worktree
+  local remote
+  while IFS= read -r remote; do
+    git -C "$1" remote get-url --all "$remote"
+    git -C "$1" remote get-url --push --all "$remote"
+  done < <(git -C "$1" remote) | LC_ALL=C sort -u
+}
+
+check_worktree() { # worktree
+  local url covered=false
+  git -C "$1" rev-parse --git-dir >/dev/null 2>&1 || fail "cannot read the worktree $1"
+  check_rules "$1"
+  while IFS= read -r url; do
+    on_profile_host "$url" || continue
+    url="$(lower "$url")"
+    [[ "$url" == https://* ]] || fail "a remote for $host in $1 does not use HTTPS"
+    [[ ! "$url" =~ ^https://[^/]*@ ]] || fail "a remote URL in $1 holds a user name or password"
+    covered=true
+  done < <(remote_urls "$1")
+  "$covered" || fail "no remote in $1 uses $host"
+}
+
+# Git itself says which helper wins. A lookup with only the host would miss a helper for one path.
+read_back() {
+  local worktree url answer marker="github-profile-probe-$$"
+  for worktree in "${worktrees[@]}"; do
+    while IFS= read -r url; do
+      on_profile_host "$url" || continue
+      answer="$(printf 'url=%s\n\n' "$url" |
+        GITHUB_PROFILE_PROBE="$marker" GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=false \
+          git -C "$worktree" credential fill 2>/dev/null | sed -n 's/^username=//p')" || answer=
+      [[ "$answer" == "$marker" ]] || { say "another credential rule wins in $worktree"; return 1; }
+    done < <(remote_urls "$worktree")
+  done
+}
+
+print_scope() {
+  local origin path top
+  echo "Repository config: $config_file"
+  for path in "${worktrees[@]}"; do echo "  covers worktree: $path"; done
+  top="$(git rev-parse --show-toplevel 2>/dev/null)" || top=
+  if [[ -n "$top" && -f "$top/.gitmodules" ]]; then
+    while IFS= read -r path; do echo "  does NOT cover submodule: $path"; done < <(
+      git config --file "$top/.gitmodules" --get-regexp '^submodule\..*\.path$' | cut -d' ' -f2-)
+  fi
+  while IFS= read -r origin; do echo "  replaces the credential helper from: ${origin#file:}"; done < <(
+    git config --show-origin --name-only --get-regexp '^credential\.(.*\.)?helper$' | cut -f1 | LC_ALL=C sort -u)
+}
+
+cmd_bind() {
+  local apply=false author=false argument worktree name author_name='' author_email=''
+  [[ $# -ge 1 ]] || bad_usage
+  load_profile "$1"
+  shift
+  for argument in "$@"; do
+    case "$argument" in --apply) apply=true ;; --author) author=true ;; *) bad_usage ;; esac
+  done
+  require_git
+  require_installed
+  clear_git_environment
+  clean_environment
+  check_stored_login
+  list_worktrees
+  for worktree in "${worktrees[@]}"; do check_worktree "$worktree"; done
+
+  if read_record; then
+    if [[ "$recorded_alias" != "$alias" || "$recorded_host" != "$host" ]] || ! is_our_binding "$config_file"; then
+      fail 'this repository has another or a changed binding; run unbind first'
+    fi
+    ! "$author" || fail 'this repository is already bound; run unbind first to set the author'
+    read_back || fail 'the binding is not effective everywhere'
+    echo "Already bound to $alias, and the binding is effective."
+    return
+  fi
+  ! git config --local --includes --name-only --get-regexp '^credential\.(.*\.)?helper$' >/dev/null 2>&1 ||
+    fail 'this repository already sets a credential helper'
+  if "$author"; then
+    author_name="$(profile_value name)"
+    author_email="$(profile_value email)"
+    [[ -n "$author_name" && -n "$author_email" ]] || invalid "$alias: --author needs name and email in the profile"
+    ! git config --local --includes --name-only --get-regexp '^user\.(name|email)$' >/dev/null 2>&1 ||
+      fail 'this repository already sets user.name or user.email'
+  fi
+
+  print_scope
+  for name in "${hosts[@]}"; do echo "  HTTPS login for $name: profile $alias"; done
+  ! "$author" || echo "  commit author: $author_name <$author_email>"
+  if ! "$apply"; then
+    echo 'Nothing changed. Run again with --apply.'
+    return
+  fi
+
+  trap cleanup EXIT
+  locked_or_fail
+  # Another session can have written between the checks and the lock.
+  ! edit --name-only --get-regexp '^(credential\.(.*\.)?helper|github-profile\..*)$' >/dev/null 2>&1 ||
+    fail 'the repository config changed during bind; run it again'
+  for name in "${hosts[@]}"; do
+    edit --add "credential.https://$name.helper" ''
+    edit --add "credential.https://$name.helper" "$(helper_for "$alias")"
+  done
+  edit github-profile.alias "$alias"
+  edit github-profile.host "$host"
+  if "$author"; then
+    edit user.name "$author_name"
+    edit user.email "$author_email"
+    edit github-profile.authorName "$author_name"
+    edit github-profile.authorEmail "$author_email"
+  fi
+  unverified=true
+  commit_config
+  read_back || fail 'the binding would not be effective everywhere'
+  unverified=false
+  echo "Bound to $alias."
+}
+
+cmd_unbind() {
+  local apply=false
+  case "$*" in '') ;; --apply) apply=true ;; *) bad_usage ;; esac
+  clear_git_environment
+  read_record || fail 'this repository has no binding'
+  is_our_binding "$config_file" || fail "the credential helpers for $recorded_host changed after bind; edit $config_file"
+  echo "Removes the binding to $recorded_alias from $config_file"
+  if ! "$apply"; then
+    echo 'Nothing changed. Run again with --apply.'
+    return
+  fi
+  trap cleanup EXIT
+  locked_or_fail
+  remove_binding || fail 'the repository config changed during unbind; run it again'
+  echo 'Unbound.'
+}
+
 [[ $# -ge 1 ]] || bad_usage
 command="$1"
 shift
 case "$command" in
   check) cmd_check "$@" ;;
   run) cmd_run "$@" ;;
+  bind) cmd_bind "$@" ;;
+  unbind) cmd_unbind "$@" ;;
   credential) cmd_credential "$@" ;;
   -h | --help) usage ;;
   *) bad_usage ;;
