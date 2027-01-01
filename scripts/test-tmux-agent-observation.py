@@ -472,6 +472,25 @@ class Observations(unittest.TestCase):
         self.assertEqual(output.getvalue(), '')
         self.assertEqual(self.path().read_bytes(), before)
 
+    def test_a_store_that_another_hook_creates_first_is_used(self):
+        self.store = str(self.root / 'new' / 'store')
+        mkdir, safe_open, missing = os.mkdir, obs.safe_open, [True]
+
+        def lost_race(*args, **kwargs):
+            mkdir(*args, **kwargs)
+            mkdir(*args, **kwargs)
+
+        def missing_once(directory, name, flags):
+            # macOS can answer ENOENT when several processes create one file at once.
+            if name == 'store.lock' and missing:
+                missing.clear()
+                raise FileNotFoundError(name)
+            return safe_open(directory, name, flags)
+        with patch.object(os, 'mkdir', lost_race), patch.object(obs, 'safe_open', missing_once):
+            self.fire('SessionStart')
+        self.assertFalse(missing)
+        self.assertTrue(self.path().exists())
+
     def test_total_store_capacity_reclaims_only_old_records_of_dead_processes(self):
         with patch.object(obs, 'MAX_RECORDS', 2):
             self.identity['id'] = '%1'
